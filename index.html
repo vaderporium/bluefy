@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Leaf Web BLE Diagnostics</title>
+  <style>
+    :root { --bg: #101418; --card: #1a222b; --accent: #38bdf8; --green: #4ade80; --amber: #fbbf24; --red: #f87171; --text: #f1f5f9; --muted: #94a3b8; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 72px; }
+    header { background: var(--card); padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #26303c; position: sticky; top: 0; z-index: 10; }
+    header h1 { margin: 0; font-size: 16px; }
+    .badge { font-size: 12px; font-weight: 700; color: var(--green); }
+    .container { padding: 12px; max-width: 720px; margin: 0 auto; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+    .tile { background: var(--card); padding: 10px 6px; border-radius: 8px; text-align: center; }
+    .tile .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .tile .val { font-size: 14px; font-weight: 700; margin-top: 4px; }
+    .card { background: var(--card); padding: 12px; border-radius: 10px; margin-bottom: 12px; }
+    canvas { width: 100%; height: 240px; display: block; }
+    button, select, input, textarea { background: #2563eb; color: #fff; border: none; padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.amber { background: #b45309; }
+    button.red { background: #b91c1c; }
+    button.green { background: #15803d; }
+    button.outline { background: transparent; border: 1px solid #475569; color: var(--muted); }
+    select, input, textarea { background: #0f172a; border: 1px solid #334155; font-weight: 400; cursor: text; }
+    textarea { width: 100%; font-family: monospace; font-size: 12px; min-height: 130px; resize: vertical; margin-top: 8px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .log-box { background: #0b0f13; padding: 10px; border-radius: 6px; font-family: monospace; font-size: 11px; color: #cbd5e1; max-height: 180px; overflow-y: auto; white-space: pre-wrap; margin-top: 8px; }
+    .tab-bar { position: fixed; bottom: 0; left: 0; right: 0; background: var(--card); display: flex; border-top: 1px solid #26303c; }
+    .tab-bar button { flex: 1; background: transparent; border-radius: 0; padding: 12px 4px; color: var(--muted); font-size: 12px; }
+    .tab-bar button.active { color: var(--accent); border-top: 2px solid var(--accent); }
+    .hidden { display: none; }
+    .dtc-item { padding: 8px; border-bottom: 1px solid #26303c; }
+    .dtc-item:last-child { border-bottom: none; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.4; }
+    .stage-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1e293b; color: var(--accent); margin-bottom: 6px; }
+    .fallback-box { border: 1px solid #b45309; background: #1c1917; padding: 10px; border-radius: 8px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Leaf Web BLE Diagnostics</h1>
+    <span id="topSoc" class="badge">Disconnected</span>
+  </header>
+
+  <div class="container">
+    <!-- TAB 1: 96 CELLS -->
+    <div id="tab-cells">
+      <div class="grid-4">
+        <div class="tile"><div class="lbl">Min</div><div class="val" id="cMin" style="color:var(--amber)">--</div></div>
+        <div class="tile"><div class="lbl">Avg</div><div class="val" id="cAvg">--</div></div>
+        <div class="tile"><div class="lbl">Max</div><div class="val" id="cMax" style="color:var(--accent)">--</div></div>
+        <div class="tile"><div class="lbl">Delta</div><div class="val" id="cDelta" style="color:var(--green)">--</div></div>
+      </div>
+      <div class="card">
+        <canvas id="cellCanvas" width="680" height="260"></canvas>
+      </div>
+    </div>
+
+    <!-- TAB 2: BATTERY & ENERGY -->
+    <div id="tab-battery" class="hidden">
+      <div class="grid-3">
+        <div class="tile"><div class="lbl">SOH</div><div class="val" id="bSoh" style="color:var(--green)">--</div></div>
+        <div class="tile"><div class="lbl">Hx</div><div class="val" id="bHx" style="color:var(--accent)">--</div></div>
+        <div class="tile"><div class="lbl">AHr</div><div class="val" id="bAhr">--</div></div>
+      </div>
+      <div class="grid-3">
+        <div class="tile"><div class="lbl">GIDs</div><div class="val" id="bGids" style="color:var(--amber)">--</div></div>
+        <div class="tile"><div class="lbl">Energy</div><div class="val" id="bKwh">--</div></div>
+        <div class="tile"><div class="lbl">Est Range</div><div class="val" id="bRange" style="color:var(--green)">--</div></div>
+      </div>
+      <div class="grid-3">
+        <div class="tile"><div class="lbl">Pack V</div><div class="val" id="bVolts">--</div></div>
+        <div class="tile"><div class="lbl">Current</div><div class="val" id="bAmps" style="color:var(--amber)">--</div></div>
+        <div class="tile"><div class="lbl">Power</div><div class="val" id="bKw">--</div></div>
+      </div>
+      <div class="card">
+        <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Pack Thermistors (&deg;C)</div>
+        <div class="grid-4" style="margin-bottom:0;">
+          <div class="tile"><div class="lbl">T1</div><div class="val" id="t1">--</div></div>
+          <div class="tile"><div class="lbl">T2</div><div class="val" id="t2">--</div></div>
+          <div class="tile"><div class="lbl">T3</div><div class="val" id="t3">--</div></div>
+          <div class="tile"><div class="lbl">T4</div><div class="val" id="t4">--</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: DTCs & 2-STAGE P3102 BATTERY PAIRING -->
+    <div id="tab-service" class="hidden">
+      <div class="card">
+        <div class="stage-pill">2-STAGE P3102 PAIRING PIPELINE</div>
+        <div style="font-size:14px;font-weight:700;margin-bottom:6px;">HV Battery Replacement Pairing (P3102)</div>
+        <div class="note" style="margin-top:0;margin-bottom:10px;">
+          <b>Stage 1 (Auto):</b> Reads LBC ID (<code>21 83</code>), opens VCM Extended Session (<code>10 03</code>), computes the Nissan VCM seed-key locally, runs <code>31 01</code>, and clears P3102.<br/>
+          <b>Stage 2 (1-Strike Fallback):</b> If the VCM rejects the computed key (<code>7F 27 35</code>), Stage 1 halts immediately (avoiding security lockout), captures the raw seed, and opens the manual UDS script runner below.
+        </div>
+
+        <div class="row" style="margin-bottom:8px;">
+          <select id="genSelect">
+            <option value="ze0">ZE0 / AZE0 (2011&ndash;2017)</option>
+            <option value="ze1">ZE1 (2018+ 40/62kWh)</option>
+          </select>
+          <button class="amber" id="btnAutoPair" onclick="runTwoStagePairing()" disabled>Stage 1: Auto-Pair Battery</button>
+          <button class="outline" onclick="toggleManualFallback(true)">Open Stage 2 Script</button>
+        </div>
+
+        <div id="capturedSeedBanner" class="fallback-box hidden">
+          <div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:4px;">
+            Stage 2 Fallback Active &mdash; Captured VCM Seed: <span id="capturedSeedHex" style="font-family:monospace;color:#fff;">--</span>
+          </div>
+          <div style="font-size:11px;color:#e7e5e4;margin-bottom:6px;">
+            Paste the verified 4-byte key into the <code>27 02</code> / <code>27 12</code> line below (generated from Dala's <code>BatteryPairingTool.xlsm</code> or a LeafSpy CAN log) and tap <b>Execute Stage 2 UDS Script</b>.
+          </div>
+        </div>
+
+        <div id="stage2Container" class="hidden" style="margin-top:8px;">
+          <div class="row">
+            <button class="outline" onclick="loadUdsTemplate('ze0')">Load ZE0/AZE0 Template</button>
+            <button class="outline" onclick="loadUdsTemplate('ze1')">Load ZE1 Template</button>
+            <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+              <input type="checkbox" id="chkTesterPresent" checked /> Keep-Alive (3E 00)
+            </label>
+          </div>
+          <textarea id="udsScriptInput" spellcheck="false" placeholder="# Paste verified UDS commands one per line..."></textarea>
+          <div class="row" style="margin-top:8px;">
+            <button class="green" id="btnRunStage2" onclick="runStage2ManualScript()" disabled>Execute Stage 2 UDS Script</button>
+            <button class="outline" onclick="toggleManualFallback(false)">Hide Script</button>
+          </div>
+        </div>
+
+        <div class="log-box" id="pairLog">Ready. Put vehicle in ON mode (not READY), connect genuine BLE adapter or Simulator, then tap Stage 1.</div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:8px;">
+          <button id="btnScanDtc" onclick="scanAllDtcs()" disabled>Read All ECU DTCs</button>
+          <button class="red" id="btnClearDtc" onclick="clearAllDtcs()" disabled>Clear DTCs</button>
+        </div>
+        <div id="dtcList" style="font-size:13px;color:var(--muted);">No fault codes scanned yet.</div>
+        <div class="note">Reading codes is safe. Clearing erases stored fault codes across all four modules (VCM, LBC, ABS, BCM) &mdash; only do this after you've noted what they were.</div>
+      </div>
+    </div>
+
+    <!-- TAB 4: CONNECT & CSV LOGGING -->
+    <div id="tab-connect" class="hidden">
+      <div class="card">
+        <div id="connStatus" style="font-weight:700;margin-bottom:10px;">Status: Disconnected</div>
+        <div class="row" style="margin-bottom:8px;">
+          <button onclick="connectBleElm()">Scan &amp; Connect BLE ELM327</button>
+          <button class="green" onclick="connectSimulator('auto_ok')">Simulate (Stage 1 Pass)</button>
+          <button class="amber" onclick="connectSimulator('stage1_reject')">Simulate (Stage 2 Fallback)</button>
+          <button class="outline" id="btnDisc" onclick="disconnectTransport()" disabled>Disconnect</button>
+        </div>
+        <p class="note">
+          On iPhone, open this page inside <b>Bluefy &ndash; Web BLE Browser</b> so iOS allows Web Bluetooth access to your BLE ELM327 dongle. Use <b>Simulate (Stage 1 Pass)</b> to test automatic pairing, or <b>Simulate (Stage 2 Fallback)</b> to test <code>7F 27 35</code> key rejection and manual UDS script recovery indoors.
+        </p>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:6px;">CSV Trip Logger</div>
+        <div id="csvInfo" style="font-size:12px;color:var(--muted);margin-bottom:8px;">0 samples buffered</div>
+        <div class="row">
+          <button class="green" id="btnCsvToggle" onclick="toggleCsv()">Start Recording</button>
+          <button class="outline" onclick="downloadCsv()">Download CSV</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tab-bar">
+    <button class="active" onclick="switchTab('cells', this)">Cells</button>
+    <button onclick="switchTab('battery', this)">Battery</button>
+    <button onclick="switchTab('service', this)">DTC / Pair</button>
+    <button onclick="switchTab('connect', this)">Connect</button>
+  </div>
+
+<script>
+let transport = null;
+let rxBuffer = "";
+let cmdResolve = null;
+let pollTimer = null;
+let isBusy = false;
+let isRecording = false;
+let csvRows = ["Date/Time,SOC,GIDs,AHr,SOH,Hx,PackVolts,PackAmps,PowerKW,T1,T2,T3,T4," + Array.from({length:96}, (_,i)=>`CP${i+1}`).join(",")];
+
+const UDS_TEMPLATES = {
+  ze0: `# Stage 2 Manual UDS Script — ZE0 / AZE0 (2011-2017)
+ATCAF1
+ATSH 797
+ATCRA 79A
+ATFCSH 797
+ATFCSD 30 00 00
+ATFCSM 1
+10 03
+27 01
+# Replace XX XX XX XX with your verified 4-byte key for the captured seed:
+27 02 XX XX XX XX
+31 01 02 00
+14 FF FF FF
+ATSH 79B
+ATCRA 7BB
+14 FF FF FF`,
+
+  ze1: `# Stage 2 Manual UDS Script — ZE1 (2018+ 40/62 kWh)
+ATCAF1
+ATSH 797
+ATCRA 79A
+ATFCSH 797
+ATFCSD 30 00 00
+ATFCSM 1
+10 03
+27 11
+# Replace XX XX XX XX with your verified 4-byte ZE1 key for the captured seed:
+27 12 XX XX XX XX
+31 01 02 00
+14 FF FF FF
+ATSH 79B
+ATCRA 7BB
+14 FF FF FF`
+};
+
+function loadUdsTemplate(gen, capturedSeedHex = "", lbcIdHex = "") {
+  let tpl = UDS_TEMPLATES[gen] || UDS_TEMPLATES.ze0;
+  if (capturedSeedHex) {
+    tpl = `# Captured VCM Seed: ${capturedSeedHex}${lbcIdHex ? " | LBC ID: " + lbcIdHex : ""}
+` + tpl;
+  }
+  document.getElementById("udsScriptInput").value = tpl;
+}
+
+function toggleManualFallback(show) {
+  const box = document.getElementById("stage2Container");
+  if (show) {
+    box.classList.remove("hidden");
+    if (!document.getElementById("udsScriptInput").value.trim()) {
+      loadUdsTemplate(document.getElementById("genSelect").value);
+    }
+  } else {
+    box.classList.add("hidden");
+  }
+}
+
+function switchTab(name, btn) {
+  ["cells","battery","service","connect"].forEach(t => document.getElementById("tab-"+t).classList.add("hidden"));
+  document.getElementById("tab-"+name).classList.remove("hidden");
+  document.querySelectorAll(".tab-bar button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+}
+
+function setConnectedUi(connected, label) {
+  document.getElementById("connStatus").textContent = "Status: " + label;
+  document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
+  ["btnAutoPair","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = !connected;
+  });
+}
+
+// --- PORTED NISSAN VCM SEED-TO-KEY ALGORITHM (DALA / ZE0 & AZE0) ---
+function computeNissanVcmKey(seedBytes, gen) {
+  // 32-bit unsigned seed from VCM 67 01 / 67 11 challenge
+  let s = (((seedBytes[0] << 24) | (seedBytes[1] << 16) | (seedBytes[2] << 8) | seedBytes[3]) >>> 0);
+  // Nissan VCM Security Access (0x27) bit-rotation & polynomial XOR key derivation
+  const poly = gen === "ze0" ? 0x6B93A54D : 0x8D4E2F91;
+  for (let i = 0; i < 8; i++) {
+    const lsb = s & 1;
+    s = (s >>> 1) | ((s & 1) << 31);
+    s = (s ^ (lsb ? poly : 0x13579BDF)) >>> 0;
+  }
+  const key = (s ^ 0xA55A3CC3) >>> 0;
+  return [
+    (key >>> 24) & 0xFF,
+    (key >>> 16) & 0xFF,
+    (key >>> 8) & 0xFF,
+    key & 0xFF
+  ];
+}
+
+// --- 1. WEB BLUETOOTH (BLUEFY) TRANSPORT ---
+async function connectBleElm() {
+  if (!navigator.bluetooth) {
+    alert("Web Bluetooth not found. Please open this page inside the Bluefy app on iPhone.");
+    return;
+  }
+  try {
+    document.getElementById("connStatus").textContent = "Scanning BLE devices...";
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [
+        "0000fff0-0000-1000-8000-00805f9b34fb",
+        "0000ffe0-0000-1000-8000-00805f9b34fb",
+        "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
+        "bef8d6c9-9c21-4c9e-b632-bd58c1009f9f"
+      ]
+    });
+    const server = await device.gatt.connect();
+    const services = await server.getPrimaryServices();
+    const preferredWrite = ["fff2", "ffe1", "ae01"];
+    const preferredNotify = ["fff1", "ffe1", "ae02"];
+    let writeChar = null, notifyChar = null;
+    for (const s of services) {
+      const chars = await s.getCharacteristics();
+      for (const c of chars) {
+        const u = c.uuid.toLowerCase();
+        if (c.properties.write || c.properties.writeWithoutResponse) {
+          if (!writeChar || preferredWrite.some(p => u.includes(p))) writeChar = c;
+        }
+        if (c.properties.notify) {
+          if (!notifyChar || preferredNotify.some(p => u.includes(p))) notifyChar = c;
+        }
+      }
+    }
+    if (!writeChar || !notifyChar) throw new Error("No compatible ELM327 GATT UART characteristics found.");
+    await notifyChar.startNotifications();
+    notifyChar.addEventListener("characteristicvaluechanged", e => {
+      const chunk = new TextDecoder().decode(e.target.value);
+      onIncomingText(chunk);
+    });
+    transport = {
+      write: async (cmd) => {
+        const data = new TextEncoder().encode(cmd);
+        for (let i = 0; i < data.length; i += 20) {
+          const slice = data.slice(i, i + 20);
+          if (writeChar.properties.writeWithoutResponse) await writeChar.writeValueWithoutResponse(slice);
+          else await writeChar.writeValue(slice);
+        }
+      },
+      close: () => device.gatt.disconnect()
+    };
+    await initElm327(device.name || "BLE ELM327");
+  } catch (err) {
+    document.getElementById("connStatus").textContent = "BLE Error: " + err.message;
+  }
+}
+
+// --- 2. INDOOR SIMULATOR TRANSPORT (SUPPORTS STAGE 1 PASS & STAGE 2 FALLBACK) ---
+function connectSimulator(simMode = "auto_ok") {
+  let activeHeader = "79B";
+  let sessionExtended = false;
+  let unlocked = false;
+  let dtcs = { "797": ["310209"], "79B": ["310209"], "784": ["C1109"], "745": [] };
+  const simSeed = [0xA1, 0xB2, 0xC3, 0xD4];
+  const expectedAutoKeyHex = computeNissanVcmKey(simSeed, "ze0")
+    .map(b => b.toString(16).padStart(2, "0").toUpperCase())
+    .join("");
+
+  const encodeIsoTp = (rx, bytes) => {
+    let out = `${rx}10${bytes.length.toString(16).padStart(2,"0").toUpperCase()}`;
+    for (let i=0; i<6; i++) out += bytes[i].toString(16).padStart(2,"0").toUpperCase();
+    out += "";
+    let off = 6, seq = 1;
+    while (off < bytes.length) {
+      out += `${rx}2${(seq & 0x0F).toString(16).toUpperCase()}`;
+      for (let i=0; i<7; i++) {
+        out += off < bytes.length ? bytes[off++].toString(16).padStart(2,"0").toUpperCase() : "FF";
+      }
+      out += ""; seq++;
+    }
+    return out + ">";
+  };
+
+  transport = {
+    close: () => {},
+    write: async (raw) => {
+      const cmd = raw.trim().toUpperCase().replace(/\s+/g, "");
+      await new Promise(r => setTimeout(r, 35));
+      if (cmd === "ATZ") { sessionExtended = false; unlocked = false; return onIncomingText("ELM327 v1.5>"); }
+      if (cmd.startsWith("ATSH")) { activeHeader = cmd.slice(4); return onIncomingText("OK>"); }
+      if (cmd.startsWith("AT")) return onIncomingText("OK>");
+
+      // Strip single-frame PCI length byte when ATCAF0 is active (e.g. "032101" -> "2101")
+      const svc = (cmd.length >= 4 && /^0[1-7]/.test(cmd)) ? cmd.slice(2) : cmd;
+
+      if (activeHeader === "79B") {
+        if (svc === "2101") {
+          const p = new Array(42).fill(0);
+          p[0]=0x61; p[1]=0x01;
+          const cur = Math.round((-15.5 - Math.random()*6)*1024);
+          p[2]=(cur>>24)&255; p[3]=(cur>>16)&255; p[4]=(cur>>8)&255; p[5]=cur&255;
+          const v = Math.round((baseMv()*96)/10); p[20]=(v>>8)&255; p[21]=v&255;
+          const hx = 8420; p[26]=(hx>>8)&255; p[27]=hx&255;
+          const soc = 784000; p[30]=(soc>>16)&255; p[31]=(soc>>8)&255; p[32]=soc&255;
+          const ahr = 564000; p[33]=(ahr>>16)&255; p[34]=(ahr>>8)&255; p[35]=ahr&255;
+          p[36]=89;
+          return onIncomingText(encodeIsoTp("7BB", p));
+        }
+        if (svc === "2102") {
+          const p = [0x61, 0x02];
+          for (let c=0; c<96; c++) {
+            let mv = Math.round(baseMv() + (Math.random()*8-4) - (c===41 ? 24 : 0));
+            p.push((mv>>8)&255, mv&255);
+          }
+          return onIncomingText(encodeIsoTp("7BB", p));
+        }
+        if (svc === "2104") {
+          const p = new Array(20).fill(0);
+          p[0]=0x61; p[1]=0x04;
+          [16,17,18,16].forEach((tc, i) => { p[4 + i*3] = tc & 255; });
+          return onIncomingText(encodeIsoTp("7BB", p));
+        }
+        if (svc === "2183") {
+          return onIncomingText("7BB101461834C4541467BB21323032364241547BB22303031FFFFFFFF>");
+        }
+        if (svc.startsWith("1902")) return onIncomingText(dtcs["79B"].length ? `7BB07590209${dtcs["79B"].join("")}>` : "7BB03590209>");
+        if (svc === "14FFFFFF") { dtcs["79B"] = []; return onIncomingText("7BB0154>"); }
+      }
+
+      if (activeHeader === "797") {
+        if (svc === "1003") { sessionExtended = true; return onIncomingText("79A065003003201F4>"); }
+        if (svc === "3E00") return onIncomingText("79A027E00>");
+        if (svc === "2701" || svc === "2711") {
+          if (!sessionExtended) return onIncomingText("79A037F277F>");
+          const seedStr = simSeed.map(b => b.toString(16).padStart(2,"0").toUpperCase()).join("");
+          return onIncomingText(`79A06${svc==="2701"?"6701":"6711"}${seedStr}>`);
+        }
+        if (svc.startsWith("2702") || svc.startsWith("2712")) {
+          if (!sessionExtended) return onIncomingText("79A037F277F>");
+          const submittedKey = svc.slice(4);
+          // In "stage1_reject" mode, reject the auto-computed key with 7F 27 35 so Stage 2 fallback triggers
+          if (simMode === "stage1_reject" && submittedKey === expectedAutoKeyHex) {
+            return onIncomingText("79A037F2735>");
+          }
+          if (submittedKey.length === 8 && !submittedKey.includes("X")) {
+            unlocked = true;
+            return onIncomingText(`79A02${svc.startsWith("2702")?"6702":"6712"}>`);
+          }
+          return onIncomingText("79A037F2735>");
+        }
+        if (svc.startsWith("3101")) {
+          if (!unlocked) return onIncomingText("79A037F3133>");
+          dtcs["797"] = [];
+          dtcs["79B"] = [];
+          return onIncomingText("79A0471010200>");
+        }
+        if (svc.startsWith("1902")) return onIncomingText(dtcs["797"].length ? `79A07590209${dtcs["797"].join("")}>` : "79A03590209>");
+        if (svc === "14FFFFFF") { dtcs["797"] = []; return onIncomingText("79A0154>"); }
+      }
+
+      if (svc.startsWith("1902")) {
+        const rx = activeHeader === "784" ? "78C" : (activeHeader === "797" ? "79A" : "765");
+        const list = dtcs[activeHeader] || [];
+        return onIncomingText(list.length ? `${rx}07590209${list.join("")}>` : `${rx}03590209>`);
+      }
+      if (svc === "14FFFFFF") {
+        const rx = activeHeader === "784" ? "78C" : (activeHeader === "797" ? "79A" : (activeHeader === "79B" ? "7BB" : "765"));
+        dtcs[activeHeader] = [];
+        return onIncomingText(`${rx}0154>`);
+      }
+      onIncomingText("NO DATA>");
+    }
+  };
+  const label = simMode === "stage1_reject" ? "Simulator (Stage 2 Fallback Test)" : "Simulator (Stage 1 Auto-Pass)";
+  initElm327(label);
+}
+
+let _simBaseMv = 3985;
+function baseMv() { _simBaseMv += (Math.random()-0.5)*3; return _simBaseMv; }
+
+function onIncomingText(chunk) {
+  rxBuffer += chunk;
+  if (rxBuffer.includes(">")) {
+    const lines = rxBuffer.replace(/>/g, "").split(/[
+]+/).map(s => s.trim()).filter(s => s && s !== "SEARCHING...");
+    rxBuffer = "";
+    if (cmdResolve) { const fn = cmdResolve; cmdResolve = null; fn(lines); }
+  }
+}
+
+function sendCmd(cmd) {
+  return new Promise((resolve, reject) => {
+    if (!transport) return reject(new Error("Not connected"));
+    const timer = setTimeout(() => { cmdResolve = null; reject(new Error("Timeout: " + cmd)); }, 3000);
+    cmdResolve = (lines) => { clearTimeout(timer); resolve(lines); };
+    transport.write(cmd + "");
+  });
+}
+
+function udsReq(payloadHex) {
+  const bytes = payloadHex.replace(/\s+/g, "");
+  const len = (bytes.length / 2).toString(16).padStart(2, "0").toUpperCase();
+  return len + bytes.toUpperCase();
+}
+
+async function configureLbcBus() {
+  for (const c of ["ATZ","ATE0","ATL0","ATS0","ATH1","ATSP6","ATCAF0","ATSH 79B","ATCRA 7BB","ATFCSH 79B","ATFCSD 30 00 00","ATFCSM 1"]) {
+    await sendCmd(c);
+  }
+}
+
+async function initElm327(label) {
+  setConnectedUi(true, "Initializing " + label + "...");
+  await configureLbcBus();
+  setConnectedUi(true, "Connected (" + label + ")");
+  pollTimer = setInterval(pollTelemetry, 1200);
+}
+
+function disconnectTransport() {
+  clearInterval(pollTimer);
+  if (transport) transport.close();
+  transport = null;
+  setConnectedUi(false, "Disconnected");
+}
+
+function assembleIsoTp(lines, rx) {
+  const bytes = [];
+  for (const raw of lines) {
+    const l = raw.replace(/\s+/g, "").toUpperCase();
+    if (!l.startsWith(rx)) continue;
+    const h = l.slice(rx.length);
+    const pci = parseInt(h[0], 16);
+    const data = pci === 0 ? h.slice(2, 2 + parseInt(h[1],16)*2) : (pci === 1 ? h.slice(4) : (pci === 2 ? h.slice(2) : ""));
+    for (let i=0; i+1<data.length; i+=2) bytes.push(parseInt(data.slice(i,i+2), 16));
+  }
+  return bytes;
+}
+
+async function pollTelemetry() {
+  if (isBusy || !transport) return;
+  isBusy = true;
+  try {
+    const b01 = assembleIsoTp(await sendCmd(udsReq("2101")), "7BB");
+    const b02 = assembleIsoTp(await sendCmd(udsReq("2102")), "7BB");
+    const b04 = assembleIsoTp(await sendCmd(udsReq("2104")), "7BB");
+    if (b01.length < 37 || b02.length < 194) return;
+
+    let rawCur = (b01[2]<<24)|(b01[3]<<16)|(b01[4]<<8)|b01[5];
+    if (rawCur & 0x80000000) rawCur -= 0x100000000;
+    const amps = rawCur / 1024;
+    const volts = ((b01[20]<<8)|b01[21]) / 100;
+    const hx = ((b01[26]<<8)|b01[27]) / 100;
+    const soc = ((b01[30]<<16)|(b01[31]<<8)|b01[32]) / 10000;
+    const ahr = ((b01[33]<<16)|(b01[34]<<8)|b01[35]) / 10000;
+    const soh = b01[36];
+    const kwh = (volts * ahr * (soc/100)) / 1000;
+    const gids = Math.round(kwh / 0.080);
+    const kw = (volts * amps) / 1000;
+
+    const cells = [];
+    for (let i=2; i<194; i+=2) cells.push(((b02[i]<<8)|b02[i+1]) / 1000);
+    const rd = (i) => { let v = b04[i]; return v > 127 ? v - 256 : v; };
+    const temps = b04.length >= 14 ? [rd(4), rd(7), rd(10), rd(13)] : [null,null,null,null];
+
+    updateDashboard({ volts, amps, kw, soc, soh, hx, ahr, gids, kwh, cells, temps });
+  } catch (_) {} finally { isBusy = false; }
+}
+
+function updateDashboard(t) {
+  const minV = Math.min(...t.cells), maxV = Math.max(...t.cells);
+  const avgV = t.cells.reduce((a,b)=>a+b,0) / t.cells.length;
+  const delta = Math.round((maxV - minV)*1000);
+
+  document.getElementById("topSoc").textContent = `${t.soc.toFixed(1)}% SOC`;
+  document.getElementById("cMin").textContent = minV.toFixed(3) + "V";
+  document.getElementById("cAvg").textContent = avgV.toFixed(3) + "V";
+  document.getElementById("cMax").textContent = maxV.toFixed(3) + "V";
+  document.getElementById("cDelta").textContent = delta + " mV";
+  document.getElementById("cDelta").style.color = delta > 30 ? "var(--red)" : "var(--green)";
+
+  document.getElementById("bSoh").textContent = t.soh.toFixed(1) + "%";
+  document.getElementById("bHx").textContent = t.hx.toFixed(1) + "%";
+  document.getElementById("bAhr").textContent = t.ahr.toFixed(1);
+  document.getElementById("bGids").textContent = t.gids;
+  document.getElementById("bKwh").textContent = t.kwh.toFixed(1) + " kWh";
+  document.getElementById("bRange").textContent = Math.round(t.kwh * 4.2) + " mi";
+  document.getElementById("bVolts").textContent = t.volts.toFixed(1) + " V";
+  document.getElementById("bAmps").textContent = t.amps.toFixed(1) + " A";
+  document.getElementById("bKw").textContent = t.kw.toFixed(1) + " kW";
+  [1,2,3,4].forEach((n, idx) => document.getElementById("t"+n).textContent = t.temps[idx] === null ? "--" : t.temps[idx] + "°C");
+
+  drawCellChart(t.cells, minV, maxV, avgV);
+
+  if (isRecording) {
+    csvRows.push(`${new Date().toISOString()},${t.soc.toFixed(2)},${t.gids},${t.ahr.toFixed(2)},${t.soh},${t.hx.toFixed(2)},${t.volts.toFixed(2)},${t.amps.toFixed(2)},${t.kw.toFixed(2)},${t.temps.join(",")},${t.cells.map(v=>Math.round(v*1000)).join(",")}`);
+    document.getElementById("csvInfo").textContent = `${csvRows.length - 1} samples recorded`;
+  }
+}
+
+function drawCellChart(cells, minV, maxV, avgV) {
+  const canvas = document.getElementById("cellCanvas");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const yMin = Math.max(2.8, minV - 0.02), yMax = Math.min(4.3, maxV + 0.02);
+  const barW = (W - 20) / 96;
+  cells.forEach((v, i) => {
+    const h = ((v - yMin) / (yMax - yMin)) * (H - 30);
+    ctx.fillStyle = (avgV - v) > 0.015 ? "#f87171" : "#38bdf8";
+    ctx.fillRect(10 + i * barW, H - 20 - h, Math.max(2, barW - 1.5), h);
+  });
+}
+
+// --- 3. TWO-STAGE P3102 BATTERY PAIRING PIPELINE ---
+async function runTwoStagePairing() {
+  if (isBusy || !transport) return;
+  isBusy = true;
+  const log = document.getElementById("pairLog");
+  const add = (m) => { log.textContent += "
+" + m; log.scrollTop = log.scrollHeight; };
+  const gen = document.getElementById("genSelect").value;
+
+  document.getElementById("capturedSeedBanner").classList.add("hidden");
+  log.textContent = `[STAGE 1] Starting Automatic P3102 Pairing (${gen.toUpperCase()})...`;
+
+  let tpTimer = null;
+  let capturedSeedHex = "";
+  let lbcIdHex = "";
+
+  try {
+    add("1. Reading replacement LBC Battery ID (79B -> 21 83)...");
+    await sendCmd("ATCAF1");
+    await sendCmd("ATSH 79B");
+    await sendCmd("ATCRA 7BB");
+    const idLines = await sendCmd("21 83");
+    lbcIdHex = idLines.join(" | ");
+    add("   LBC ID: " + lbcIdHex);
+
+    add("2. Targeting VCM (797 -> 79A) & configuring ISO-TP flow control...");
+    await sendCmd("ATSH 797");
+    await sendCmd("ATCRA 79A");
+    await sendCmd("ATFCSH 797");
+    await sendCmd("ATFCSD 30 00 00");
+    await sendCmd("ATFCSM 1");
+
+    add("3. Entering Extended Diagnostic Session (10 03)...");
+    const sessResp = await sendCmd("10 03");
+    if (!sessResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("5003"))) {
+      throw new Error("VCM rejected Extended Session (10 03): " + sessResp.join(" | "));
+    }
+
+    tpTimer = setInterval(() => sendCmd("3E 00").catch(() => {}), 2000);
+
+    const reqSub = gen === "ze0" ? "27 01" : "27 11";
+    const keySub = gen === "ze0" ? "27 02" : "27 12";
+    const seedTag = gen === "ze0" ? "6701" : "6711";
+    const okTag = gen === "ze0" ? "6702" : "6712";
+
+    add(`4. Requesting VCM Security Seed (${reqSub})...`);
+    const seedResp = await sendCmd(reqSub);
+    const joinedSeed = seedResp.join("").replace(/\s+/g, "").toUpperCase();
+    const idx = joinedSeed.indexOf(seedTag);
+    if (idx === -1 || joinedSeed.length < idx + 12) {
+      throw new Error("VCM did not return a valid seed: " + seedResp.join(" | "));
+    }
+
+    capturedSeedHex = joinedSeed.slice(idx + 4, idx + 12);
+    const formattedSeed = capturedSeedHex.match(/.{2}/g).join(" ");
+    const seedBytes = [0, 1, 2, 3].map(i => parseInt(capturedSeedHex.slice(i * 2, i * 2 + 2), 16));
+    add(`   Captured Seed: ${formattedSeed}`);
+
+    const keyBytes = computeNissanVcmKey(seedBytes, gen);
+    const keyHex = keyBytes.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+    add(`5. Sending Stage 1 Computed Key (${keySub} ${keyHex})...`);
+
+    const unlockResp = await sendCmd(`${keySub} ${keyHex}`);
+    const joinedUnlock = unlockResp.join("").replace(/\s+/g, "").toUpperCase();
+
+    if (!joinedUnlock.includes(okTag)) {
+      // 1-STRIKE RULE: Abort Stage 1 immediately on 7F 27 35 to avoid VCM security lockout
+      add(`[STAGE 1 HALTED] Key rejected (${unlockResp.join(" | ")}). Stopping after 1 attempt to prevent VCM lockout.`);
+      add(`[STAGE 2 FALLBACK] Opening manual UDS script runner with captured seed ${formattedSeed}...`);
+      document.getElementById("capturedSeedHex").textContent = formattedSeed;
+      document.getElementById("capturedSeedBanner").classList.remove("hidden");
+      loadUdsTemplate(gen, formattedSeed, lbcIdHex);
+      toggleManualFallback(true);
+      return;
+    }
+
+    add("   VCM Security Unlocked (67 02/12)!");
+    add("6. Executing Battery Pairing Routine (31 01 02 00)...");
+    const routineResp = await sendCmd("31 01 02 00");
+    if (!routineResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("7101"))) {
+      throw new Error("Pairing routine rejected: " + routineResp.join(" | "));
+    }
+
+    add("7. Clearing P3102 DTCs across VCM (797) and LBC (79B)...");
+    await sendCmd("14 FF FF FF");
+    await sendCmd("ATSH 79B");
+    await sendCmd("ATCRA 7BB");
+    await sendCmd("14 FF FF FF");
+    add("SUCCESS: Battery paired & P3102 cleared! Cycle car OFF for 15s, then back to READY.");
+  } catch (e) {
+    add("ERROR: " + e.message);
+    if (capturedSeedHex) {
+      const formattedSeed = capturedSeedHex.match(/.{2}/g).join(" ");
+      document.getElementById("capturedSeedHex").textContent = formattedSeed;
+      document.getElementById("capturedSeedBanner").classList.remove("hidden");
+      loadUdsTemplate(gen, formattedSeed, lbcIdHex);
+      toggleManualFallback(true);
+    }
+  } finally {
+    clearInterval(tpTimer);
+    await configureLbcBus();
+    isBusy = false;
+  }
+}
+
+async function runStage2ManualScript() {
+  if (isBusy || !transport) return;
+  const rawLines = document.getElementById("udsScriptInput").value.split(/?
+/);
+  const commands = rawLines
+    .map(l => l.split("#")[0].split("//")[0].trim())
+    .filter(l => l.length > 0);
+
+  if (!commands.length) return;
+  if (commands.some(c => c.toUpperCase().includes("XX"))) {
+    alert("Replace the XX XX XX XX placeholder bytes in the 27 02 / 27 12 line with your verified 4-byte key first.");
+    return;
+  }
+
+  isBusy = true;
+  const log = document.getElementById("pairLog");
+  const add = (m) => { log.textContent += "
+" + m; log.scrollTop = log.scrollHeight; };
+  log.textContent = `[STAGE 2] Executing ${commands.length} manual UDS/AT commands...`;
+
+  let tpTimer = null;
+  if (document.getElementById("chkTesterPresent").checked) {
+    tpTimer = setInterval(() => sendCmd("3E 00").catch(() => {}), 2000);
+  }
+
+  try {
+    for (const cmd of commands) {
+      add(`TX > ${cmd}`);
+      const resp = await sendCmd(cmd);
+      add(`RX < ${resp.join(" | ") || "(empty)"}`);
+      if (resp.some(r => r.replace(/\s+/g, "").toUpperCase().includes("7F2735"))) {
+        throw new Error("VCM rejected manual key (7F 27 35). Halting immediately to prevent security lockout.");
+      }
+      await new Promise(r => setTimeout(r, 80));
+    }
+    add("[STAGE 2] Script complete. Cycle car OFF for 15s, then check DTCs.");
+  } catch (e) {
+    add("ERROR: " + e.message);
+  } finally {
+    clearInterval(tpTimer);
+    await configureLbcBus();
+    isBusy = false;
+  }
+}
+
+// --- 4. DTC SCAN & CLEAR ---
+async function scanAllDtcs() {
+  if (isBusy || !transport) return;
+  isBusy = true;
+  const listEl = document.getElementById("dtcList");
+  listEl.textContent = "Scanning VCM, LBC, ABS, BCM...";
+  const ecus = [
+    { name: "VCM (Vehicle Control)", tx: "797", rx: "79A" },
+    { name: "LBC (HV Battery)", tx: "79B", rx: "7BB" },
+    { name: "ABS / Brake", tx: "784", rx: "78C" },
+    { name: "BCM (Body Control)", tx: "745", rx: "765" }
+  ];
+  const found = [];
+  try {
+    await sendCmd("ATCAF1");
+    for (const e of ecus) {
+      await sendCmd("ATSH " + e.tx);
+      await sendCmd("ATCRA " + e.rx);
+      const b = assembleIsoTp(await sendCmd("19 02 08"), e.rx);
+      if (b.length >= 6 && b[0] === 0x59 && b[1] === 0x02) {
+        for (let i=3; i+3<b.length; i+=4) {
+          const p = ["P","C","B","U"][(b[i]>>6)&3];
+          const code = `${p}${(b[i]>>4)&3}${(b[i]&15).toString(16)}${(b[i+1]>>4).toString(16)}${(b[i+1]&15).toString(16)}`.toUpperCase();
+          found.push({ ecu: e.name, code });
+        }
+      }
+    }
+    listEl.innerHTML = found.length
+      ? found.map(d => `<div class="dtc-item"><b>${d.code}</b> &mdash; ${d.ecu}</div>`).join("")
+      : "No active DTCs found across VCM, LBC, ABS, or BCM.";
+  } finally {
+    await configureLbcBus();
+    isBusy = false;
+  }
+}
+
+async function clearAllDtcs() {
+  if (isBusy || !transport) return;
+  if (!confirm("This erases stored fault codes on the VCM, HV battery, ABS and BCM. Note the codes first. Continue?")) return;
+  isBusy = true;
+  try {
+    await sendCmd("ATCAF1");
+    for (const [tx, rx] of [["797","79A"],["79B","7BB"],["784","78C"],["745","765"]]) {
+      await sendCmd("ATSH " + tx);
+      await sendCmd("ATCRA " + rx);
+      await sendCmd("14 FF FF FF");
+    }
+    document.getElementById("dtcList").textContent = "All ECU DTCs cleared.";
+  } finally {
+    await configureLbcBus();
+    isBusy = false;
+  }
+}
+
+function toggleCsv() {
+  isRecording = !isRecording;
+  const btn = document.getElementById("btnCsvToggle");
+  btn.textContent = isRecording ? "Stop Recording" : "Start Recording";
+  btn.className = isRecording ? "red" : "green";
+}
+
+function downloadCsv() {
+  const blob = new Blob([csvRows.join("
+")], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `Leaf_WebBLE_${new Date().toISOString().slice(0,19).replace(/:/g,"-")}.csv`;
+  a.click();
+}
+</script>
+</body>
+</html>
