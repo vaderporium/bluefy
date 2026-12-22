@@ -35,6 +35,10 @@
     .hidden { display: none; }
     .dtc-item { padding: 8px; border-bottom: 1px solid #26303c; }
     .dtc-item:last-child { border-bottom: none; }
+    .dtc-item summary { cursor: pointer; color: var(--text); line-height: 1.5; }
+    .dtc-sub { font-size: 11px; color: var(--muted); }
+    .dtc-body { font-size: 12px; color: #cbd5e1; line-height: 1.5; padding: 4px 0 2px 14px; }
+    .dtc-body p { margin: 6px 0; }
     .note { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.4; }
     .stage-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1e293b; color: var(--accent); margin-bottom: 6px; }
     .fallback-box { border: 1px solid #b45309; background: #1c1917; padding: 10px; border-radius: 8px; margin-top: 10px; }
@@ -141,6 +145,7 @@
           <button class="red" id="btnClearDtc" onclick="clearAllDtcs()" disabled>Clear DTCs</button>
         </div>
         <div id="dtcList" style="font-size:13px;color:var(--muted);">No fault codes scanned yet.</div>
+        <div class="note">Tap a code for what it means, common causes and what to do. Names come from the Nissan LEAF service manual code lists for the VCM and HV battery controller (2013&ndash;2015 editions); explanations are plain-language summaries, not the factory procedure.</div>
         <div class="note">Reading codes is safe. Clearing erases stored fault codes across all four modules (VCM, LBC, ABS, BCM) &mdash; only do this after you've noted what they were.</div>
       </div>
     </div>
@@ -365,7 +370,7 @@ function connectSimulator(simMode = "auto_ok") {
   let unlocked = false;
   let fcHeader = "";
   // 3-byte DTCs per module (P3102 on VCM + LBC until pairing succeeds)
-  let dtcs = { "797": ["310200", "D00000"], "79B": ["310200"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
+  let dtcs = { "797": ["310200", "D00000", "0AA200", "31D400", "0A8E00"], "79B": ["33ED00"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
   const simRx = (tx) => (ECUS.find(e => e.tx === tx) || {}).rx;
   const dtcReply = (tx) => {
     const rx = simRx(tx);
@@ -780,7 +785,285 @@ async function runStage2ManualScript() {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// DTC DESCRIPTIONS
+// Code names are the CONSULT screen terms from the DTC Index of the Nissan LEAF service manual
+// (VCM: 2015 EVC section, Li-ion battery controller: 2013 EVB section). A 2018+ (ZE1) car can
+// store codes that are not in these lists; those are shown as "no description on file".
+// The explanations are plain-language summaries, not the factory diagnostic procedure.
+// Row format: [name, family key, "x" = turns on the EV system warning light]
+// ---------------------------------------------------------------------------------------------
+const HV_WARN = "High-voltage parts are involved. Do not open orange cables, the battery pack, the inverter or the charger yourself; this is work for an EV-trained technician with the service plug removed.";
+const CHECK_12V = "Check the 12V battery first (12V Batt tile: about 12.4 V or more resting, 13 to 14.5 V with the car on). A weak 12V battery is the most common cause of stray Leaf fault codes.";
+
+const DTC_FAMILY = {
+  can: { means: "This control unit lost normal CAN-bus communication with the rest of the car for at least a moment. It is a record that messages went missing, not a failed part by itself.",
+    causes: "Weak or recently disconnected 12V battery (by far the most common). A module that was unplugged or powered down while the car was on, including during battery or module swaps. A loose connector, damaged wiring, or another control unit that has stopped talking.",
+    todo: CHECK_12V + " Note the code, clear it and see whether it returns. If it comes back together with other codes, diagnose the other codes first; this one usually follows them." },
+  canctl: { means: "The control unit's own CAN communication circuit failed its internal self-check.",
+    causes: "Internal fault in that control unit, or a power-supply dip to it (weak 12V battery, poor ground).",
+    todo: CHECK_12V + " Clear and recheck. If it returns on its own, the control unit itself needs diagnosis." },
+  commerr: { means: "The control unit received missing, late or invalid data from another control unit on the EV-system CAN. Each code number in this group refers to one specific unit or signal; the service manual's page for that exact code says which one.",
+    causes: "Low 12V voltage during start-up or shutdown. The other unit has its own fault, is unpowered or was unplugged. Connector or wiring trouble between the units. Often logged after a battery pack or module replacement.",
+    todo: "Read the codes in every module: the unit that reports a fault of its own is the one to fix first. " + CHECK_12V + " Clear and see if it returns." },
+  interlock: { means: "The high-voltage interlock loop is open. The interlock is a low-voltage safety circuit that runs through the HV connectors and the service plug, and the car will not close the main relays (no READY, no charging) while it is open.",
+    causes: "Service plug not fully seated or its cover/lever not locked. An HV connector not fully latched after repair work. Damaged interlock wiring or connector pins.",
+    todo: "Do not try to force the car into READY. If work was just done, have the service plug and each HV connector reseated. " + HV_WARN },
+  pwr14: { means: "The 12V (14V) system voltage seen by the VCM is out of range, too low or too high.",
+    causes: "12V battery worn out or discharged. DC/DC converter in the power delivery module not charging. Poor battery terminal or ground connection, blown fuse or fusible link.",
+    todo: CHECK_12V + " If the reading stays near 12 V with the car in READY, the DC/DC converter is not charging and needs diagnosis." },
+  dcdc: { means: "The DC/DC converter, which makes 12V power from the high-voltage battery (it does the job of an alternator), reported a fault or is not delivering the expected output.",
+    causes: "Fault inside the power delivery module (PDM), a failing 12V battery dragging the output down, or wiring between the PDM and the 12V battery.",
+    todo: "Watch the 12V Batt tile with the car in READY: it should sit around 13 to 14.5 V. If it does not, the 12V battery will run flat while driving; get it diagnosed soon. Nissan issued a service bulletin for this code on some 2013-2014 cars." },
+  contactor: { means: "A high-voltage main relay (contactor) inside the battery pack did not do what the VCM commanded: it either stayed closed (stuck/welded) or did not close.",
+    causes: "Relay contacts welded or worn, relay coil or its drive circuit faulty, wiring between the VCM and the battery junction box, or a pre-charge problem that damaged the relay.",
+    todo: "The car may refuse READY or refuse to charge. Do not keep cycling the power to force it. " + HV_WARN },
+  precharge: { means: "The pre-charge step failed. Before the main relay closes, a pre-charge relay and resistor bring the inverter up to battery voltage gently; the VCM saw the voltage rise too slowly, not at all, or the relay not respond.",
+    causes: "Pre-charge relay or resistor failed, a short or heavy load on the HV bus (inverter, A/C compressor, heater), or a relay drive circuit fault.",
+    todo: "The car will normally not go to READY. " + HV_WARN },
+  relay: { means: "A relay controlled by the VCM is not switching as commanded (stuck on, stuck off, or its circuit is open or shorted).",
+    causes: "The relay itself, its fuse, or the wiring between the relay and the VCM.",
+    todo: "Check the related fuse and relay in the fuse box (IPDM E/R). Clear the code and see whether it returns straight away." },
+  isolation: { means: "Insulation resistance between the high-voltage system and the car body has dropped: some high voltage is leaking to chassis. The car watches this continuously and may block READY or charging to protect you.",
+    causes: "Moisture or coolant inside an HV part, a damaged orange HV cable, or an internal leak in the battery pack, A/C compressor, cabin heater, charger or inverter.",
+    todo: "Treat this as a safety code and do not ignore it or just keep clearing it. " + HV_WARN + " On 2019 and later cars Nissan has a service bulletin (NTB23-024) for P31E7 stored together with P0AA6; a dealer can check whether it applies." },
+  restart: { means: "After a serious EV-system fault the VCM is blocking the car from going back to READY. This code is the lock-out itself; another code stored with it is the real reason.",
+    causes: "Whatever fault is stored alongside it, most often a high-voltage isolation fault (P0AA6) or a battery fault.",
+    todo: "Read all modules and diagnose the companion code. Clearing only this code does not fix the cause and it will come back. See the note on P0AA6 if that is also stored." },
+  invalidbatt: { means: "The VCM does not recognise the Li-ion battery pack: the battery ID stored in the VCM does not match the ID reported by the battery controller (LBC). Traction motor output is limited while it is stored.",
+    causes: "The battery pack or the battery controller was replaced and the new battery was not registered (paired) to the VCM. This is the expected code after a pack swap.",
+    todo: "Pair the battery to the VCM (the Stage 1 / Stage 2 pairing on this page, or Nissan CONSULT 'Load Battery Identification Data'), then clear the code and cycle the car off for 15 seconds." },
+  aux12sensor: { means: "Fault in the 12V battery current sensor circuit. The sensor sits on the 12V battery's negative cable and lets the car manage 12V charging.",
+    causes: "Sensor unplugged or failed, wiring fault, often disturbed when the 12V battery is replaced.",
+    todo: "Check the sensor connector at the 12V battery negative terminal is plugged in and the terminal is tight." },
+  aux12temp: { means: "Fault in the 12V battery temperature sensor circuit (part of the 12V battery current sensor assembly).",
+    causes: "Sensor or wiring fault, connector disturbed during 12V battery replacement.",
+    todo: "Check the connector at the 12V battery negative terminal; clear and recheck." },
+  ascd: { means: "Fault in a cruise control (ASCD) input: the steering-wheel switch, the brake switch signal used to cancel cruise, or the vehicle speed signal.",
+    causes: "Switch stuck or faulty, brake switch out of adjustment, wiring fault.",
+    todo: "Cruise control may be disabled. Normal driving is not affected. Check that brake lights work correctly." },
+  immo: { means: "Immobiliser (NATS) problem between the body control module and the VCM: the key/ID check failed, or the system locked itself after repeated failed attempts.",
+    causes: "Unregistered key, VCM or BCM replaced without registering IDs, low key-fob or 12V battery during start, repeated start attempts with the wrong key.",
+    todo: "Try the other key. If a control unit was replaced, key/ID registration with a dealer-level tool is required." },
+  brakesw: { means: "The brake (stop lamp) switch signal is implausible, for example it never changes or disagrees with the brake system.",
+    causes: "Brake switch faulty or out of adjustment, wiring, blown stop-lamp fuse.",
+    todo: "Check that the brake lights come on and go off properly. The car may not shift out of Park or go to READY if the brake signal is missing." },
+  app: { means: "Accelerator pedal position sensor fault. The pedal has two independent sensors; one reads out of range (too low or too high) or the two disagree.",
+    causes: "Pedal sensor assembly, its connector, or wiring between the pedal and the VCM.",
+    todo: "The car may limit power. Check the connector at the accelerator pedal; if the code returns the pedal assembly usually needs replacing." },
+  vcm: { means: "The VCM (vehicle control module, the main EV computer) detected a fault in itself or in its own memory or power supply.",
+    causes: "Low or interrupted 12V supply to the VCM, poor ground, or an internal VCM fault. Can also follow reprogramming or a VCM swap.",
+    todo: CHECK_12V + " Clear and recheck. If it returns with a healthy 12V supply the VCM needs dealer diagnosis." },
+  ac: { means: "The VCM received a fault report from the air-conditioning system (electric compressor or A/C control).",
+    causes: "A fault stored in the HVAC / compressor system.",
+    todo: "Read the HVAC module's own codes for the actual cause." },
+  hvsys: { means: "The VCM detected an abnormal condition in the high-voltage system as a whole, such as HV voltage readings from different units not agreeing.",
+    causes: "A fault in one of the HV components (battery, inverter, charger/PDM) or their voltage sensing.",
+    todo: "Look at the codes in the battery, inverter and charger modules to see which one reports its own fault. " + HV_WARN },
+  discharge: { means: "At shutdown the inverter is supposed to drain the high voltage left in its capacitor. That discharge did not finish correctly.",
+    causes: "Inverter fault, a main relay that stayed closed, or a communication problem with the inverter at shutdown.",
+    todo: "If it appears once after an odd shutdown, clear and watch. If it repeats, the inverter and main relays need diagnosis. " + HV_WARN },
+  shutdown: { means: "The EV system did not start up or shut down in the normal sequence: a unit did not go to sleep, a restart was refused, or switching off from READY or from charging did not complete in time.",
+    causes: "A control unit staying awake or slow to respond, low 12V voltage, or a fault in the unit named by a companion code (charger/PDM, shift control, A/C).",
+    todo: CHECK_12V + " Clear it and see if it returns; check for companion codes in other modules." },
+  crash: { means: "The car received a collision signal (from the airbag system or its own sensing) and shut the high-voltage system off as a safety measure.",
+    causes: "An actual impact, or a fault in the airbag system's crash signal.",
+    todo: "If the car was in a collision, have the HV system inspected before use. Check the airbag module for codes." },
+  pdm: { means: "The VCM saw a fault in the power delivery module (PDM), which contains the on-board charger and DC/DC converter. These codes usually show up as charging that will not start, stops early, or runs at reduced power.",
+    causes: "Charger fault, a problem with the charging station or cable (EVSE signal), charge-port wiring, or a PDM that needs a software update. Nissan has service bulletins for several of these codes on 2011-2016 cars.",
+    todo: "Try a different charging station and cable first. Read the Charger module's own codes. If it repeats on a known-good charger, the PDM needs dealer diagnosis." },
+  chargerelay: { means: "A relay in the charging path (normal charge or quick charge) did not switch as commanded, or was found stuck.",
+    causes: "Relay contacts welded or relay not closing, relay drive circuit, wiring in the charge port or PDM.",
+    todo: "Charging by that method may be blocked. " + HV_WARN },
+  lockrelay: { means: "Fault in the relay that drives the charge-connector lock at the charge port.",
+    causes: "Lock relay, lock actuator, or wiring.",
+    todo: "Check the charge connector locks and releases normally. Charging itself is usually still possible." },
+  vdc: { means: "The VCM received a fault report from the VDC/ABS system.",
+    causes: "A fault stored in the ABS / brake control unit.",
+    todo: "Read the ABS and Brake modules for the actual cause." },
+  motor: { means: "The VCM saw a fault in the traction motor / inverter system, or an implausible motor speed signal.",
+    causes: "A fault reported by the inverter (motor controller), its sensors, or communication with it.",
+    todo: "Read the Inverter / Motor module's own codes. Power may be limited. " + HV_WARN },
+  condenser: { means: "The inverter's smoothing capacitor (condenser) did not charge or discharge as expected.",
+    causes: "Inverter internal fault, pre-charge or main relay problem.",
+    todo: HV_WARN },
+  activation: { means: "A control unit woke up when it should not have, or did not wake up when the VCM asked it to.",
+    causes: "A unit staying awake and draining the 12V battery, wake-up line wiring, or low 12V voltage.",
+    todo: CHECK_12V + " If the 12V battery keeps going flat while parked, this code points at a unit that is not sleeping." },
+  hvbatt: { means: "The VCM received a fault report from the Li-ion battery controller (LBC), or battery data that does not make sense.",
+    causes: "A fault stored in the battery controller itself.",
+    todo: "Read the LBC (HV Battery) codes: that list has the actual cause." },
+  shift: { means: "Fault in the electric shift system (the shifter, its control module or the parking actuator).",
+    causes: "Shift control module, parking actuator, shifter sensor, or wiring between them and the VCM.",
+    todo: "Read the Shift module's codes if the car has one. The car may refuse to leave Park." },
+  pump: { means: "Fault in the electric water pump that circulates coolant through the inverter, motor and charger.",
+    causes: "Pump failed or blocked, connector or wiring, low coolant.",
+    todo: "Check the coolant level in the reservoir. Without circulation the power electronics can overheat and the car will limit power." },
+  coolsens: { means: "Fault in the coolant temperature sensor circuit of the high-voltage cooling loop.",
+    causes: "Sensor or wiring fault.",
+    todo: "Cooling may run in a fail-safe mode. Have the sensor circuit checked." },
+  refrig: { means: "Fault in the A/C refrigerant pressure sensor circuit.",
+    causes: "Sensor, wiring, or very low refrigerant charge.",
+    todo: "A/C may be disabled. Driving is not affected." },
+  avset: { means: "A setting received from the navigation / audio unit (for example charge timer or climate timer settings) was invalid.",
+    causes: "Communication glitch with the AV unit, or the AV unit was replaced or reset.",
+    todo: "Re-enter the charge and climate timer settings. Not a drivability problem." },
+  // ---- Li-ion battery controller (LBC) ----
+  lbc: { means: "The Li-ion battery controller (LBC, also called the battery energy control module) detected an internal fault.",
+    causes: "Internal LBC fault or its power supply.",
+    todo: CHECK_12V + " If it returns, the LBC inside the battery pack needs diagnosis. " + HV_WARN },
+  lin: { means: "The battery controller's internal communication with its cell-monitoring circuits is malfunctioning, so it cannot trust the cell readings.",
+    causes: "Fault in the battery controller or a battery module's sensing harness inside the pack.",
+    todo: "Compare with the Cells tab: missing or frozen cell readings support this. " + HV_WARN },
+  asic: { means: "One of the battery controller's cell-monitoring chips (ASIC) reported a fault. Each chip watches a group of four cells; the number in the name says which group.",
+    causes: "Fault in the battery controller, or in the voltage-sensing harness for that group of cells.",
+    todo: "Look at the Cells tab for a group of four neighbouring cells reading oddly. " + HV_WARN },
+  asicvolt: { means: "The voltage measured by one cell-monitoring chip (ASIC) is implausible. The number in the name says which group of four cells.",
+    causes: "Sensing harness or bus-bar connection for that group, a genuinely bad cell in the group, or the battery controller.",
+    todo: "Look at the Cells tab around that group for a cell far from the others. " + HV_WARN },
+  asicopen: { means: "Open circuit detected on the voltage-sensing line of one cell-monitoring chip (ASIC). The number in the name says which group of four cells.",
+    causes: "Broken or loose sense wire or connector inside the pack, or a poor bus-bar connection, often after a pack has been opened or modules swapped.",
+    todo: HV_WARN },
+  cellvolt: { means: "The spread between individual cell voltages is too large: at least one cell is well above or below the rest.",
+    causes: "A weak or failing cell, a poor module connection, or a sensing fault.",
+    todo: "Check Min, Max and Delta on the Cells tab. A healthy pack is usually within a few tens of mV at rest. One cell far below the rest points to that module." },
+  bypass: { means: "Fault in the cell balancing (bypass) switches that bleed down high cells to keep the pack even.",
+    causes: "Battery controller fault or sensing harness fault.",
+    todo: "The pack may drift out of balance over time; watch Delta on the Cells tab. " + HV_WARN },
+  dlc: { means: "The battery controller's check of another control unit over the diagnostic link failed. The name says which unit.",
+    causes: "That unit is not responding normally, or a communication problem.",
+    todo: "Read that unit's own codes. " + CHECK_12V },
+  overcurrent: { means: "The battery saw more current than its limit allows.",
+    causes: "A short or fault in an HV load, a current sensor fault, or a mismatch between the battery and the car after a non-original pack was fitted.",
+    todo: "If it repeats, stop driving and have it checked. " + HV_WARN },
+  overvolt: { means: "A cell in the numbered battery module went above its maximum allowed voltage.",
+    causes: "Charging did not stop when it should have, an out-of-balance pack, a failing cell, or a sensing fault on that module.",
+    todo: "Do not charge to full until checked. Look at Max on the Cells tab. " + HV_WARN },
+  overdis: { means: "A cell in the numbered battery module fell below its minimum allowed voltage (over-discharged).",
+    causes: "The pack was run or left very low, a weak cell that sags under load, or a sensing fault on that module.",
+    todo: "Charge the car and recheck. Look at Min on the Cells tab: one cell far below the rest points to that module. A cell that keeps dropping is failing." },
+  resistance: { means: "The battery's internal resistance diagnosis found resistance higher than allowed, so voltage sags too much under load.",
+    causes: "Aged or degraded cells, or a poor connection between modules.",
+    todo: "Compare cell voltages on the Cells tab while accelerating; cells that dip much more than the rest are the weak ones." },
+  battcurrent: { means: "Fault in the high-voltage battery current sensor inside the pack.",
+    causes: "Sensor or its wiring, or the battery controller.",
+    todo: "State of charge and power readings may be unreliable. " + HV_WARN },
+  batttemp: { means: "Fault in one of the battery pack temperature sensors.",
+    causes: "Sensor or wiring inside the pack.",
+    todo: "Check the Pack Thermistors on the Battery tab: a reading far from the others, or missing, shows which one." },
+  isosensor: { means: "Fault in the battery's high-voltage isolation (insulation resistance) sensing circuit, the circuit that looks for HV leaking to the car body.",
+    causes: "The sensing circuit in the battery controller, or an actual insulation problem.",
+    todo: HV_WARN + " If P0AA6 is stored in the VCM as well, see that code." },
+  overtemp: { means: "The battery pack temperature went above its limit.",
+    causes: "Repeated quick charging and hard driving in hot weather, or a temperature sensor fault.",
+    todo: "Let the pack cool; avoid quick charging until it has. Check the Pack Thermistors on the Battery tab." },
+  cellctl: { means: "The battery controller found its own cell-voltage measurement unreliable (for example the sum of cell voltages does not match the total pack voltage).",
+    causes: "Battery controller fault, sensing harness, or a module connection problem.",
+    todo: "Compare Pack V with the cell readings on the Cells tab. " + HV_WARN },
+  heater: { means: "Fault in the battery heater system (fitted for cold climates): its relay or control.",
+    causes: "Heater relay stuck or open, heater element or wiring.",
+    todo: "Mostly matters in freezing weather. " + HV_WARN },
+  parallel: { means: "The battery's parallel-cell diagnosis found a problem inside a cell group: one of the cells wired in parallel is not sharing the load properly.",
+    causes: "A failing cell or a poor internal connection within a module.",
+    todo: "Nissan covered this code in a 2019-2022 Leaf battery recall campaign; a dealer can check your VIN. " + HV_WARN }
+};
+
+// name, family, lamp
+const DTC_COMMON = { U1000: ["CAN COMM CIRCUIT", "can", ""], U1010: ["CONTROL UNIT (CAN)", "canctl", ""] };
+
+const DTC_VCM = (() => {
+  const t = {
+    U1000:["CAN COMM CIRCUIT","can",""], U1010:["CONTROL UNIT (CAN)","canctl","x"],
+    P0A00:["COOLANT TEMPERATURE SENSOR","coolsens",""], P0A0B:["HV SYSTEM INTERLOCK ERROR","interlock","x"],
+    P0A8D:["14V POWER SUPPLY","pwr14","x"], P0A8E:["14V POWER SUPPLY","pwr14","x"], P0A8F:["14V POWER SUPPLY","pwr14","x"],
+    P0A94:["DC/DC CONVERTER","dcdc",""],
+    P0AA0:["HYBRID BATT POSITIVE CONTACTOR","contactor","x"], P0AA1:["HYBRID BATT POSITIVE CONTACTOR","contactor","x"], P0AA2:["HYBRID BATT POSITIVE CONTACTOR","contactor","x"],
+    P0AA4:["HYBRID BATT NEGATIVE CONTACTOR","contactor","x"], P0AA5:["HYBRID BATT NEGATIVE CONTACTOR","contactor","x"],
+    P0AA6:["HYBRID BATT VOLT SYS ISOLATION","isolation","x"],
+    P1550:["BATTERY CURRENT SENSOR","aux12sensor",""], P1551:["BATTERY CURRENT SENSOR","aux12sensor",""], P1552:["BATTERY CURRENT SENSOR","aux12sensor",""], P1554:["BATTERY CURRENT SENSOR","aux12sensor",""],
+    P1556:["BATTERY TEMPERATURE SENSOR","aux12temp",""], P1557:["BATTERY TEMPERATURE SENSOR","aux12temp",""], P155A:["BATTERY TEMPERATURE SENSOR","aux12temp",""],
+    P1564:["ASCD SWITCH","ascd",""], P1572:["ASCD BRAKE SWITCH","ascd",""], P1574:["ASCD VEHICLE SPEED SENSOR","ascd",""],
+    P1610:["LOCK MODE","immo",""], P1611:["ID DISCORD, IMMU-VCM","immo",""], P1612:["CHAIN OF VCM-IMMU","immo",""],
+    P1805:["BRAKE SWITCH","brakesw","x"],
+    P2122:["APP SENSOR D","app","x"], P2123:["APP SENSOR D","app","x"], P2127:["APP SENSOR E","app","x"], P2128:["APP SENSOR E","app","x"], P2138:["APP SENSOR","app","x"],
+    P3100:["COMMUNICATION ERROR","commerr","x"], P3101:["VCM","vcm","x"], P3102:["INVALID BATTERY","invalidbatt","x"],
+    P3117:["A/C SYSTEM","ac",""], P311C:["HIGH VOLTAGE SYSTEM","hvsys",""], P312A:["COMMUNICATION ERROR","commerr","x"],
+    P312B:["RESTART ERROR","shutdown","x"], P312C:["INVERTER DISCHARGE ERROR","discharge","x"], P312D:["QUICK CHARGE RELAY","chargerelay","x"],
+    P312E:["READY OFF ERROR","shutdown","x"], P312F:["CHARGE OFF ERROR","shutdown","x"], P3130:["INVERTER DISCHARGE ERROR","discharge","x"],
+    P3131:["SYSTEM SHUTOFF TIMEOUT","shutdown","x"], P3135:["SLIGHT COLLISION DETECTION","crash","x"], P3137:["CAR CRASH","crash","x"],
+    P3141:["PDM (POWER DELIVERY MODULE)","pdm","x"], P315C:["CHARGE RELAY","chargerelay","x"], P315E:["VDC SYSTEM","vdc",""], P316A:["MOTOR SPEED","motor","x"],
+    P316C:["PD MODULE SYSTEM","pdm",""], P316D:["PD MODULE SYSTEM","pdm",""], P316E:["PD MODULE SYSTEM","pdm",""], P316F:["PD MODULE SYSTEM","pdm","x"],
+    P3170:["PD MODULE SYSTEM","pdm",""], P3171:["PD MODULE SYSTEM","pdm","x"], P3172:["PD MODULE SYSTEM","pdm","x"], P3173:["PD MODULE SYSTEM","pdm",""],
+    P3175:["VCM","vcm","x"], P3176:["INVERTER CONDENSER","condenser","x"], P3177:["ECU ACTIVATION ERROR","activation",""], P3178:["ECU ACTIVATION ERROR","activation","x"],
+    P3179:["MOTOR SYSTEM","motor","x"], P317A:["MOTOR SYSTEM","motor","x"], P317B:["MOTOR SYSTEM","motor","x"], P317D:["MOTOR SYSTEM","motor","x"],
+    P317E:["HV BATTERY SYSTEM","hvbatt",""], P3180:["HV BATTERY SYSTEM","hvbatt","x"], P3182:["HV BATTERY SYSTEM","hvbatt",""], P3183:["HV BATTERY SYSTEM","hvbatt","x"],
+    P3187:["ELECTRIC SHIFT SYSTEM","shift","x"], P3188:["ELECTRIC SHIFT SYSTEM","shift","x"], P3189:["ELECTRIC SHIFT SYSTEM","shift",""],
+    P318A:["ELECTRIC SHIFT SYSTEM","shift","x"], P318B:["ELECTRIC SHIFT SYSTEM","shift","x"], P318C:["ELECTRIC SHIFT SYSTEM","shift","x"],
+    P31C5:["VCM","vcm",""], P31C6:["VCM","vcm",""], P31C7:["VCM","vcm","x"], P31CA:["PD MODULE SYSTEM","pdm","x"], P31CB:["PD MODULE SYSTEM","pdm","x"],
+    P31D3:["M/C RELAY","relay","x"], P31D4:["PRE CHARGE RELAY","precharge","x"], P31D5:["PRE CHARGE RELAY","precharge","x"],
+    P31D6:["F/S RELAY","relay","x"], P31D7:["F/S RELAY","relay","x"], P31D8:["CHARGING CONNECTOR LOCK RLY","lockrelay","x"],
+    P31DB:["HV BATT MAIN RELAY +","contactor","x"], P31DC:["HV BATT MAIN RELAY -","contactor","x"], P31DD:["PRE CHARGE RELAY","precharge","x"], P31DE:["HV BATT MAIN RELAY","contactor","x"],
+    P31E0:["HV SYSTEM INTERLOCK ERROR","interlock","x"], P31E1:["HV SYSTEM INTERLOCK ERROR","interlock","x"],
+    P31E5:["VCM POWER SUPPLY","vcm",""], P31E7:["RESTART INHIBITION","restart","x"],
+    P31E8:["WATER PUMP 1","pump","x"], P31E9:["WATER PUMP 1","pump","x"], P31EC:["WATER PUMP 1","pump",""],
+    P31EE:["REFRIGERANT PRESSURE SENSOR","refrig",""], P31F2:["AV SET INFORMATION","avset",""]
+  };
+  // P318D .. P31BA: COMMUNICATION ERROR group (code: lamp)
+  const comm = { "318D":"x","3191":"","3193":"","3194":"","3195":"","3196":"x","3197":"x","319C":"x","319E":"x","319F":"","31A0":"","31A1":"x","31A2":"x","31A7":"x","31A9":"x","31AA":"","31AB":"","31AD":"x","31AE":"x","31AF":"x","31B0":"","31B2":"x","31B3":"","31B4":"","31B5":"","31B6":"","31B7":"x","31B8":"","31BA":"" };
+  for (const c in comm) t["P" + c] = ["COMMUNICATION ERROR", "commerr", comm[c]];
+  return t;
+})();
+
+const DTC_LBC = (() => {
+  const t = {
+    P0A0D:["HV SYSTEM INTERLOCK ERROR","interlock","x"], P0A1F:["BATTERY ENERGY CONTROL MODULE","lbc","x"],
+    P3030:["CELL CONT LIN","lin","x"], P3061:["CELL BATTERY VOLT","cellvolt","x"], P3062:["BYPASS SW","bypass","x"], P3064:["CELL CONT ASIC","asic","x"],
+    P30E0:["DLC DIAGNOSIS VCM","dlc","x"], P30E2:["DLC DIAGNOSIS HVAC","dlc",""], P30E3:["DLC DIAGNOSIS MC","dlc",""], P30E4:["DLC DIAGNOSIS PDM (POWER DELIVERY MODULE)","dlc",""],
+    P30FC:["OVER CURRENT","overcurrent","x"],
+    P318D:["COMMUNICATION ERROR","commerr","x"], P318E:["COMMUNICATION ERROR","commerr","x"], P3191:["COMMUNICATION ERROR","commerr",""], P3196:["COMMUNICATION ERROR","commerr",""],
+    P3198:["COMMUNICATION ERROR","commerr",""], P3199:["COMMUNICATION ERROR","commerr","x"], P319C:["COMMUNICATION ERROR","commerr",""],
+    P31A4:["CAN ERROR VCM","commerr","x"], P31A7:["CAN ERROR INV/MC","commerr",""],
+    P33D4:["BATTERY INTERNAL RESISTANCE DIAG","resistance","x"], P33D5:["CURRENT SENSOR","battcurrent","x"], P33D6:["CURRENT SENSOR","battcurrent","x"],
+    P33D7:["TEMPERATURE SENSOR","batttemp",""], P33D9:["TEMPERATURE SENSOR","batttemp",""], P33DD:["TEMPERATURE SENSOR","batttemp",""], P33EB:["TEMPERATURE SENSOR","batttemp",""],
+    P33DF:["BATT VOLTAGE ISOLATION SEN","isosensor","x"], P33E0:["BATT VOLTAGE ISOLATION SEN","isosensor","x"], P33E1:["BATT VOLTAGE ISOLATION SEN","isosensor","x"],
+    P33E2:["BATT PACK OVER TEMP","overtemp","x"], P33E6:["CELL CONTROLLER","cellctl","x"], P33EA:["BATTERY HEATER RELAY","heater","x"],
+    P33ED:["BATTERY PARALLEL DIAGNOSIS","parallel","x"], P33EE:["BATTERY HEATER CONTROL SYSTEM","heater","x"], U1000:["CAN COMM CIRCUIT","can","x"]
+  };
+  const hx = (n) => "P" + n.toString(16).toUpperCase();
+  for (let n = 1; n <= 24; n++) {
+    t[hx(0x3030 + n)] = [`CELL CONT ASIC${n}`, "asic", "x"];
+    t[hx(0x3048 + n)] = [`CELL CONT ASIC${n} VOLT`, "asicvolt", "x"];
+    t[hx(0x308A + n)] = [`CELL CONT ASIC${n} OPEN`, "asicopen", "x"];
+  }
+  for (let n = 1; n <= 48; n++) {
+    t[hx(0x3301 + n)] = [`CELL OVER VOLTAGE MODULE${n}`, "overvolt", "x"];
+    t[hx(0x3374 + n)] = [`CELL OVER DISCHARGE MODULE${n}`, "overdis", "x"];
+  }
+  return t;
+})();
+
+function describeDtc(tx, code) {
+  const table = tx === "797" ? DTC_VCM : (tx === "79B" ? DTC_LBC : {});
+  const row = table[code] || DTC_COMMON[code];
+  if (row) return { known: true, name: row[0], lamp: row[2] === "x", ...DTC_FAMILY[row[1]] };
+  const sys = { P: "powertrain / EV system", C: "chassis (brakes, steering)", B: "body (interior, comfort, charging port)", U: "network communication" }[code[0]];
+  const generic = code[1] === "0" || (code[0] === "P" && code[1] === "2");
+  return { known: false, name: "No description on file", lamp: false,
+    means: `This is a ${sys} code, ${generic ? "from the standardised range shared by all makes" : "from the Nissan-specific range"}. This page only carries descriptions for the VCM and HV battery controller code lists so far, and this code is not in them for this module.`,
+    causes: "Not available.",
+    todo: "Look the code up in the Nissan LEAF service manual section for this control unit. Do not rely on a generic OBD code list for Nissan-specific codes." };
+}
+
 // --- 4. DTC SCAN & CLEAR ---
+function renderDtc(d) {
+  const i = describeDtc(d.tx, d.code);
+  // Status byte (ISO 14229): bit0 = failing right now, bit2 = pending, bit3 = confirmed/stored
+  const state = (d.st & 0x01) ? ["Active now", "var(--red)"] : ((d.st & 0x08) ? ["Stored (not failing now)", "var(--amber)"] : ((d.st & 0x04) ? ["Pending", "var(--amber)"] : ["Stored", "var(--muted)"]));
+  return `<details class="dtc-item"><summary><b>${d.code}</b> &mdash; ${i.known ? i.name : "<i>" + i.name + "</i>"}<br/>
+    <span class="dtc-sub">${d.ecu} &middot; <span style="color:${state[1]}">${state[0]}</span>${i.lamp ? " &middot; EV warning light" : ""}</span></summary>
+    <div class="dtc-body"><p><b>What it means.</b> ${i.means}</p><p><b>Common causes.</b> ${i.causes}</p><p><b>What to do.</b> ${i.todo}</p></div></details>`;
+}
+
 async function scanAllDtcs() {
   if (isBusy || !transport) return;
   isBusy = true;
@@ -800,12 +1083,12 @@ async function scanAllDtcs() {
         for (let i=3; i+3<b.length; i+=4) {
           const p = ["P","C","B","U"][(b[i]>>6)&3];
           const code = `${p}${(b[i]>>4)&3}${(b[i]&15).toString(16)}${(b[i+1]>>4).toString(16)}${(b[i+1]&15).toString(16)}`.toUpperCase();
-          found.push({ ecu: e.name, code });
+          found.push({ ecu: e.name, tx: e.tx, code, st: b[i+3] });
         }
       } catch (_) { silent.push(e.name); }
     }
     listEl.innerHTML = (found.length
-      ? found.map(d => `<div class="dtc-item"><b>${d.code}</b> &mdash; ${d.ecu}</div>`).join("")
+      ? found.map(renderDtc).join("")
       : "No stored DTCs reported.")
       + `<div class="note" id="dtcNote">Answered: ${answered.join(", ") || "none"}.${silent.length ? " No answer: " + silent.join(", ") + "." : ""}</div>`;
   } finally {
