@@ -350,16 +350,16 @@ function connectSimulator(simMode = "auto_ok") {
   const encodeIsoTp = (rx, bytes) => {
     let out = `${rx}10${bytes.length.toString(16).padStart(2,"0").toUpperCase()}`;
     for (let i=0; i<6; i++) out += bytes[i].toString(16).padStart(2,"0").toUpperCase();
-    out += "";
+    out += "\r";
     let off = 6, seq = 1;
     while (off < bytes.length) {
       out += `${rx}2${(seq & 0x0F).toString(16).toUpperCase()}`;
       for (let i=0; i<7; i++) {
         out += off < bytes.length ? bytes[off++].toString(16).padStart(2,"0").toUpperCase() : "FF";
       }
-      out += ""; seq++;
+      out += "\r"; seq++;
     }
-    return out + ">";
+    return out + "\r>";
   };
 
   transport = {
@@ -367,9 +367,9 @@ function connectSimulator(simMode = "auto_ok") {
     write: async (raw) => {
       const cmd = raw.trim().toUpperCase().replace(/\s+/g, "");
       await new Promise(r => setTimeout(r, 35));
-      if (cmd === "ATZ") { sessionExtended = false; unlocked = false; return onIncomingText("ELM327 v1.5>"); }
-      if (cmd.startsWith("ATSH")) { activeHeader = cmd.slice(4); return onIncomingText("OK>"); }
-      if (cmd.startsWith("AT")) return onIncomingText("OK>");
+      if (cmd === "ATZ") { sessionExtended = false; unlocked = false; return onIncomingText("ELM327 v1.5\r\r>"); }
+      if (cmd.startsWith("ATSH")) { activeHeader = cmd.slice(4); return onIncomingText("OK\r\r>"); }
+      if (cmd.startsWith("AT")) return onIncomingText("OK\r\r>");
 
       // Strip single-frame PCI length byte when ATCAF0 is active (e.g. "032101" -> "2101")
       const svc = (cmd.length >= 4 && /^0[1-7]/.test(cmd)) ? cmd.slice(2) : cmd;
@@ -402,54 +402,54 @@ function connectSimulator(simMode = "auto_ok") {
           return onIncomingText(encodeIsoTp("7BB", p));
         }
         if (svc === "2183") {
-          return onIncomingText("7BB101461834C4541467BB21323032364241547BB22303031FFFFFFFF>");
+          return onIncomingText("7BB101461834C454146\r7BB2132303236424154\r7BB22303031FFFFFFFF\r\r>");
         }
-        if (svc.startsWith("1902")) return onIncomingText(dtcs["79B"].length ? `7BB07590209${dtcs["79B"].join("")}>` : "7BB03590209>");
-        if (svc === "14FFFFFF") { dtcs["79B"] = []; return onIncomingText("7BB0154>"); }
+        if (svc.startsWith("1902")) return onIncomingText(dtcs["79B"].length ? `7BB07590209${dtcs["79B"].join("")}\r\r>` : "7BB03590209\r\r>");
+        if (svc === "14FFFFFF") { dtcs["79B"] = []; return onIncomingText("7BB0154\r\r>"); }
       }
 
       if (activeHeader === "797") {
-        if (svc === "1003") { sessionExtended = true; return onIncomingText("79A065003003201F4>"); }
-        if (svc === "3E00") return onIncomingText("79A027E00>");
+        if (svc === "1003") { sessionExtended = true; return onIncomingText("79A065003003201F4\r\r>"); }
+        if (svc === "3E00") return onIncomingText("79A027E00\r\r>");
         if (svc === "2701" || svc === "2711") {
-          if (!sessionExtended) return onIncomingText("79A037F277F>");
+          if (!sessionExtended) return onIncomingText("79A037F277F\r\r>");
           const seedStr = simSeed.map(b => b.toString(16).padStart(2,"0").toUpperCase()).join("");
-          return onIncomingText(`79A06${svc==="2701"?"6701":"6711"}${seedStr}>`);
+          return onIncomingText(`79A06${svc==="2701"?"6701":"6711"}${seedStr}\r\r>`);
         }
         if (svc.startsWith("2702") || svc.startsWith("2712")) {
-          if (!sessionExtended) return onIncomingText("79A037F277F>");
+          if (!sessionExtended) return onIncomingText("79A037F277F\r\r>");
           const submittedKey = svc.slice(4);
           // In "stage1_reject" mode, reject the auto-computed key with 7F 27 35 so Stage 2 fallback triggers
           if (simMode === "stage1_reject" && submittedKey === expectedAutoKeyHex) {
-            return onIncomingText("79A037F2735>");
+            return onIncomingText("79A037F2735\r\r>");
           }
           if (submittedKey.length === 8 && !submittedKey.includes("X")) {
             unlocked = true;
-            return onIncomingText(`79A02${svc.startsWith("2702")?"6702":"6712"}>`);
+            return onIncomingText(`79A02${svc.startsWith("2702")?"6702":"6712"}\r\r>`);
           }
-          return onIncomingText("79A037F2735>");
+          return onIncomingText("79A037F2735\r\r>");
         }
         if (svc.startsWith("3101")) {
-          if (!unlocked) return onIncomingText("79A037F3133>");
+          if (!unlocked) return onIncomingText("79A037F3133\r\r>");
           dtcs["797"] = [];
           dtcs["79B"] = [];
-          return onIncomingText("79A0471010200>");
+          return onIncomingText("79A0471010200\r\r>");
         }
-        if (svc.startsWith("1902")) return onIncomingText(dtcs["797"].length ? `79A07590209${dtcs["797"].join("")}>` : "79A03590209>");
-        if (svc === "14FFFFFF") { dtcs["797"] = []; return onIncomingText("79A0154>"); }
+        if (svc.startsWith("1902")) return onIncomingText(dtcs["797"].length ? `79A07590209${dtcs["797"].join("")}\r\r>` : "79A03590209\r\r>");
+        if (svc === "14FFFFFF") { dtcs["797"] = []; return onIncomingText("79A0154\r\r>"); }
       }
 
       if (svc.startsWith("1902")) {
         const rx = activeHeader === "784" ? "78C" : (activeHeader === "797" ? "79A" : "765");
         const list = dtcs[activeHeader] || [];
-        return onIncomingText(list.length ? `${rx}07590209${list.join("")}>` : `${rx}03590209>`);
+        return onIncomingText(list.length ? `${rx}07590209${list.join("")}\r\r>` : `${rx}03590209\r\r>`);
       }
       if (svc === "14FFFFFF") {
         const rx = activeHeader === "784" ? "78C" : (activeHeader === "797" ? "79A" : (activeHeader === "79B" ? "7BB" : "765"));
         dtcs[activeHeader] = [];
-        return onIncomingText(`${rx}0154>`);
+        return onIncomingText(`${rx}0154\r\r>`);
       }
-      onIncomingText("NO DATA>");
+      onIncomingText("NO DATA\r\r>");
     }
   };
   const label = simMode === "stage1_reject" ? "Simulator (Stage 2 Fallback Test)" : "Simulator (Stage 1 Auto-Pass)";
@@ -462,8 +462,7 @@ function baseMv() { _simBaseMv += (Math.random()-0.5)*3; return _simBaseMv; }
 function onIncomingText(chunk) {
   rxBuffer += chunk;
   if (rxBuffer.includes(">")) {
-    const lines = rxBuffer.replace(/>/g, "").split(/[
-]+/).map(s => s.trim()).filter(s => s && s !== "SEARCHING...");
+    const lines = rxBuffer.replace(/>/g, "").split(/[\r\n]+/).map(s => s.trim()).filter(s => s && s !== "SEARCHING...");
     rxBuffer = "";
     if (cmdResolve) { const fn = cmdResolve; cmdResolve = null; fn(lines); }
   }
@@ -474,7 +473,7 @@ function sendCmd(cmd) {
     if (!transport) return reject(new Error("Not connected"));
     const timer = setTimeout(() => { cmdResolve = null; reject(new Error("Timeout: " + cmd)); }, 3000);
     cmdResolve = (lines) => { clearTimeout(timer); resolve(lines); };
-    transport.write(cmd + "");
+    transport.write(cmd + "\r");
   });
 }
 
@@ -597,8 +596,7 @@ async function runTwoStagePairing() {
   if (isBusy || !transport) return;
   isBusy = true;
   const log = document.getElementById("pairLog");
-  const add = (m) => { log.textContent += "
-" + m; log.scrollTop = log.scrollHeight; };
+  const add = (m) => { log.textContent += "\n" + m; log.scrollTop = log.scrollHeight; };
   const gen = document.getElementById("genSelect").value;
 
   document.getElementById("capturedSeedBanner").classList.add("hidden");
@@ -699,8 +697,7 @@ async function runTwoStagePairing() {
 
 async function runStage2ManualScript() {
   if (isBusy || !transport) return;
-  const rawLines = document.getElementById("udsScriptInput").value.split(/?
-/);
+  const rawLines = document.getElementById("udsScriptInput").value.split(/\r?\n/);
   const commands = rawLines
     .map(l => l.split("#")[0].split("//")[0].trim())
     .filter(l => l.length > 0);
@@ -713,8 +710,7 @@ async function runStage2ManualScript() {
 
   isBusy = true;
   const log = document.getElementById("pairLog");
-  const add = (m) => { log.textContent += "
-" + m; log.scrollTop = log.scrollHeight; };
+  const add = (m) => { log.textContent += "\n" + m; log.scrollTop = log.scrollHeight; };
   log.textContent = `[STAGE 2] Executing ${commands.length} manual UDS/AT commands...`;
 
   let tpTimer = null;
@@ -804,8 +800,7 @@ function toggleCsv() {
 }
 
 function downloadCsv() {
-  const blob = new Blob([csvRows.join("
-")], { type: "text/csv" });
+  const blob = new Blob([csvRows.join("\n")], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `Leaf_WebBLE_${new Date().toISOString().slice(0,19).replace(/:/g,"-")}.csv`;
