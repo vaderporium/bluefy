@@ -145,7 +145,7 @@
           <button class="red" id="btnClearDtc" onclick="clearAllDtcs()" disabled>Clear DTCs</button>
         </div>
         <div id="dtcList" style="font-size:13px;color:var(--muted);">No fault codes scanned yet.</div>
-        <div class="note">Tap a code for what it means, common causes and what to do. Names come from the Nissan LEAF service manual code lists (2011&ndash;2015 editions) for the VCM, HV battery controller, ABS, brake unit, inverter, charger and multi AV unit; explanations are plain-language summaries, not the factory procedure.</div>
+        <div class="note">Tap a code for what it means, common causes and what to do. Names come from the Nissan LEAF service manual code lists (2011&ndash;2015 editions) for 16 control units; explanations are plain-language summaries, not the factory procedure.</div>
         <div class="note">Reading codes is safe. Clearing erases stored fault codes across all four modules (VCM, LBC, ABS, BCM) &mdash; only do this after you've noted what they were.</div>
       </div>
     </div>
@@ -827,17 +827,17 @@ const DTC_FAMILY = {
   interlock: { means: "The high-voltage interlock loop is open. The interlock is a low-voltage safety circuit that runs through the HV connectors and the service plug, and the car will not close the main relays (no READY, no charging) while it is open.",
     causes: "Service plug not fully seated or its cover/lever not locked. An HV connector not fully latched after repair work. Damaged interlock wiring or connector pins.",
     todo: "Do not try to force the car into READY. If work was just done, have the service plug and each HV connector reseated. " + HV_WARN },
-  pwr14: { means: "The 12V (14V) system voltage seen by the VCM is out of range, too low or too high.",
+  pwr14: { means: "The 12V (14V) system voltage seen by the VCM is out of range. Check the line above for which direction: one code in this group means too HIGH, the others too low.",
     causes: "12V battery worn out or discharged. DC/DC converter in the power delivery module not charging. Poor battery terminal or ground connection, blown fuse or fusible link.",
     todo: CHECK_12V + " If the reading stays near 12 V with the car in READY, the DC/DC converter is not charging and needs diagnosis." },
   dcdc: { means: "The DC/DC converter, which makes 12V power from the high-voltage battery (it does the job of an alternator), reported a fault or is not delivering the expected output.",
     causes: "Fault inside the power delivery module (PDM), a failing 12V battery dragging the output down, or wiring between the PDM and the 12V battery.",
     todo: "Watch the 12V Batt tile with the car in READY: it should sit around 13 to 14.5 V. If it does not, the 12V battery will run flat while driving; get it diagnosed soon. Nissan issued a service bulletin for this code on some 2013-2014 cars." },
-  contactor: { means: "A high-voltage main relay (contactor) inside the battery pack did not do what the VCM commanded: it either stayed closed (stuck/welded) or did not close.",
-    causes: "Relay contacts welded or worn, relay coil or its drive circuit faulty, wiring between the VCM and the battery junction box, or a pre-charge problem that damaged the relay.",
+  contactor: { means: "The VCM found a problem with a high-voltage main relay (contactor) in the battery pack. Depending on the code this is either the relay's low-voltage control circuit (open or shorted wiring to the relay coil) or the relay contacts staying closed when they should be open.",
+    causes: "For the control-circuit codes: the low-voltage connector between the car and the battery pack unplugged or not seated, damaged wiring, or the battery junction box. For the stuck-closed codes: welded relay contacts. Control-circuit codes are expected if the car was powered on with the battery pack disconnected.",
     todo: "The car may refuse READY or refuse to charge. Do not keep cycling the power to force it. " + HV_WARN },
-  precharge: { means: "The pre-charge step failed. Before the main relay closes, a pre-charge relay and resistor bring the inverter up to battery voltage gently; the VCM saw the voltage rise too slowly, not at all, or the relay not respond.",
-    causes: "Pre-charge relay or resistor failed, a short or heavy load on the HV bus (inverter, A/C compressor, heater), or a relay drive circuit fault.",
+  precharge: { means: "The VCM found a problem with the pre-charge relay, which brings the inverter up to battery voltage gently before the main relay closes. Depending on the code this is the relay's low-voltage control circuit (open or shorted) or voltage appearing on the HV bus when it should not.",
+    causes: "The low-voltage connector between the car and the battery pack unplugged or not seated, damaged wiring, the pre-charge relay in the battery junction box, or the VCM. Expected if the car was powered on with the battery pack disconnected.",
     todo: "The car will normally not go to READY. " + HV_WARN },
   relay: { means: "A relay controlled by the VCM is not switching as commanded (stuck on, stuck off, or its circuit is open or shorted).",
     causes: "The relay itself, its fuse, or the wiring between the relay and the VCM.",
@@ -1018,6 +1018,76 @@ const DTC_FAMILY = {
   avunit: { means: "The navigation/audio unit found a fault in itself, or a USB device drew too much current.",
     causes: "Internal fault, a faulty USB device or cable, or a 12V dip.",
     todo: "Not a drivability problem. Unplug USB devices, clear and recheck." },
+  // ---- EPS, meter, HVAC, shift, IPDM, BCM, airbag, telematics, VSP ----
+  eps: { means: "Fault in the electric power steering: its supply voltage, torque sensor, assist motor, internal memory or control unit, or the vehicle speed signal it receives.",
+    causes: "Low 12V voltage (very common for the supply-voltage code), the steering column's torque sensor or motor, or the EPS control unit.",
+    todo: CHECK_12V + " Steering assist may be reduced or off, making the wheel heavy. If the code returns with good 12V, the steering column assembly needs diagnosis." },
+  meter: { means: "The combination meter (instrument cluster) received an invalid vehicle speed signal.",
+    causes: "A fault in the ABS unit or wheel speed sensors that supply the speed signal, or a CAN communication problem.",
+    todo: "Check the ABS codes first." },
+  cabinsens: { means: "Fault in a climate-control temperature or sunload sensor circuit (cabin, outside air, evaporator intake, sun sensor or an A/C unit temperature sensor).",
+    causes: "The sensor, its connector or wiring.",
+    todo: "Climate control may run on default values. Not a drivability problem." },
+  ptc: { means: "Fault in the PTC cabin heater (the high-voltage electric heater) or its communication with the A/C amplifier.",
+    causes: "PTC heater element or its internal controller, its HV or 12V supply, or the LIN communication line.",
+    todo: "Cabin heat may be weak or off. " + HV_WARN },
+  hvacdoor: { means: "Fault in one of the climate unit's air door motors (intake, air mix or mode).",
+    causes: "The door motor, a jammed door, or LIN wiring to the motor.",
+    todo: "Airflow direction or temperature may be stuck. Not a drivability problem." },
+  compressor: { means: "Fault in the electric A/C compressor: its high-voltage or 12V supply, internal circuits, current, load, temperature, or its communication with the A/C amplifier.",
+    causes: "The compressor or its built-in inverter, low or high system voltage, refrigerant charge problems causing overload, or communication wiring.",
+    todo: "A/C (and heat-pump heating, if fitted) may stop. If stored with 12V or HV relay codes from the same moment, clear and recheck. " + HV_WARN },
+  hvaclin: { means: "Communication fault on the climate system's internal LIN network, or the A/C amplifier's configuration is not set.",
+    causes: "LIN wiring, a unit on the LIN bus, or the A/C amplifier needing configuration after replacement.",
+    todo: "Clear and recheck. If the A/C amplifier was replaced it needs its configuration written." },
+  hvacvalve: { means: "Fault in a refrigerant valve circuit of the heat-pump system (2-way or 3-way valve).",
+    causes: "The valve coil, its connector or wiring.",
+    todo: "Heat-pump heating or cooling mode may not work. Needs A/C system diagnosis." },
+  shiftsw: { means: "The shift control module sees an implausible input: brake switch, shifter position sensor, P switch, ignition signal or vehicle speed.",
+    causes: "The named switch or sensor, its wiring, or a 12V dip.",
+    todo: "The car may refuse to leave Park. Check brake lights work; clear and recheck." },
+  shiftmod: { means: "The electric shift control module found a fault in itself.",
+    causes: "Low or interrupted 12V supply, or an internal fault. Nissan has a service bulletin for one of these codes (P18B1) on 2018-2022 cars.",
+    todo: CHECK_12V + " If it returns, a dealer can check the bulletin." },
+  shiftpwr: { means: "Fault in the shift system's power supply: its relay, supply voltage or backup voltage.",
+    causes: "Weak 12V battery or a 12V disconnection, the shift power supply relay, fuse or wiring.",
+    todo: CHECK_12V + " This commonly appears after the 12V battery was flat or disconnected." },
+  parkact: { means: "Fault in the parking actuator system that locks the transmission in Park: the actuator motor, its position encoder, its relay, or the shift not completing.",
+    causes: "Parking actuator, its wiring or relay, low 12V voltage, or the car rolling while engaging Park.",
+    todo: "The car may not go into or out of Park. Use the parking brake. If it returns with good 12V, the actuator needs diagnosis." },
+  ipdm: { means: "The IPDM E/R (the under-hood fuse and relay box controller) found its ignition relay on or off when it should not be.",
+    causes: "Ignition relay stuck, IPDM internal fault, or BCM/IPDM signal disagreement.",
+    todo: "If the car will not power on or off normally, the IPDM needs diagnosis." },
+  bcmcomm: { means: "The body control module lost communication with, or received an invalid signal from, another unit (the EV control unit, or the vehicle speed signal).",
+    causes: "Low 12V voltage, the other unit being off or faulted, or CAN wiring.",
+    todo: CHECK_12V + " Check the other modules' codes." },
+  bcmimmo: { means: "Immobiliser or key-system fault seen by the BCM: an ID mismatch with the EV control unit, an immobiliser antenna fault, an unregistered key, or a blocked scanning attempt.",
+    causes: "Key not registered, BCM or VCM replaced without registration, weak key-fob battery, or the antenna around the start switch.",
+    todo: "Try the other key and a new fob battery. Registration needs a dealer-level tool." },
+  bcmstart: { means: "Fault in the power-on system handled by the BCM: the start switch, a power relay request line, the shift-position signal, the stop lamp circuit, or low supply voltage.",
+    causes: "Weak 12V battery, the push-start switch, a relay or its wiring, or the brake/shift signals the BCM needs.",
+    todo: CHECK_12V + " Check that the brake lights work." },
+  bcmkey: { means: "Fault in an Intelligent Key antenna circuit (inside or outside the car) or its driver.",
+    causes: "The antenna, its connector or wiring.",
+    todo: "Keyless entry or start may fail in some positions. Hold the fob against the start switch to start." },
+  tpms: { means: "Tire pressure monitoring: the named wheel is low on pressure, its sensor is not being received, or its data is invalid.",
+    causes: "Low tire pressure, a dead sensor battery, sensors not registered after wheel changes, or radio interference.",
+    todo: "Check and set all tire pressures first. If pressures are right, the sensor for that wheel needs checking or re-registering." },
+  airbag: { means: "Fault in an airbag system circuit: an airbag or seat-belt pretensioner squib, a crash sensor, the passenger occupant detection system, a buckle switch, the supply voltage or the airbag control unit. The name says which.",
+    causes: "A connector under the seat or in the steering column disturbed, a failed sensor, low 12V voltage, or a control unit that recorded a collision.",
+    todo: "The airbag may not deploy correctly while the SRS light is on. Do not probe airbag connectors yourself; have it diagnosed. If a collision code is stored after an impact, the control unit normally has to be replaced." },
+  tcu: { means: "Fault in the telematics unit (TCU): its accessory power, internal circuits, cellular module or SIM, VIN registration, USB link to the navigation unit, or its antenna.",
+    causes: "The cellular network the unit used being shut down (older cars), antenna or connector problems, or the unit itself.",
+    todo: "Not a drivability problem. Remote app features will not work until it is fixed." },
+  vsp: { means: "The pedestrian warning sound (VSP) control unit has a communication circuit fault.",
+    causes: "CAN wiring or the VSP control unit.",
+    todo: "The low-speed warning sound may not work. Not a drivability problem." },
+  chg12: { means: "The on-board charger's 12V supply is out of range.",
+    causes: "Weak 12V battery, fuse or wiring to the charger.",
+    todo: CHECK_12V },
+  chgport: { means: "Fault at the charge port or in the charging interlock: port temperature too high, the connector not engaging properly, an interlock circuit fault, or a bad signal from the charging cable (EVSE).",
+    causes: "A worn or dirty charging connector, a faulty charging cable or station, port wiring or temperature sensor.",
+    todo: "Try a different charging cable and station and check the port for dirt or damage. If it repeats everywhere, the port needs diagnosis. " + HV_WARN },
   // ---- Li-ion battery controller (LBC) ----
   lbc: { means: "The Li-ion battery controller (LBC, also called the battery energy control module) detected an internal fault.",
     causes: "Internal LBC fault or its power supply.",
@@ -1025,25 +1095,25 @@ const DTC_FAMILY = {
   lin: { means: "The battery controller's internal communication with its cell-monitoring circuits is malfunctioning, so it cannot trust the cell readings.",
     causes: "Fault in the battery controller or a battery module's sensing harness inside the pack.",
     todo: "Compare with the Cells tab: missing or frozen cell readings support this. " + HV_WARN },
-  asic: { means: "One of the battery controller's cell-monitoring chips (ASIC) reported a fault. Each chip watches a group of four cells; the number in the name says which group.",
+  asic: { means: "Communication with one of the battery controller's cell-monitoring channels (ASIC) failed. The number in the name says which channel.",
     causes: "Fault in the battery controller, or in the voltage-sensing harness for that group of cells.",
     todo: "Look at the Cells tab for a group of four neighbouring cells reading oddly. " + HV_WARN },
-  asicvolt: { means: "The voltage measured by one cell-monitoring chip (ASIC) is implausible. The number in the name says which group of four cells.",
-    causes: "Sensing harness or bus-bar connection for that group, a genuinely bad cell in the group, or the battery controller.",
+  asicvolt: { means: "The voltage-measuring circuit (analog-to-digital converter) of one cell-monitoring channel is malfunctioning. The number in the name says which channel.",
+    causes: "The battery controller, the module on that channel, or its sensing harness or connector.",
     todo: "Look at the Cells tab around that group for a cell far from the others. " + HV_WARN },
-  asicopen: { means: "Open circuit detected on the voltage-sensing line of one cell-monitoring chip (ASIC). The number in the name says which group of four cells.",
+  asicopen: { means: "Open circuit detected on the cell voltage sensing line of one monitoring channel. The number in the name says which channel.",
     causes: "Broken or loose sense wire or connector inside the pack, or a poor bus-bar connection, often after a pack has been opened or modules swapped.",
     todo: HV_WARN },
-  cellvolt: { means: "The spread between individual cell voltages is too large: at least one cell is well above or below the rest.",
-    causes: "A weak or failing cell, a poor module connection, or a sensing fault.",
-    todo: "Check Min, Max and Delta on the Cells tab. A healthy pack is usually within a few tens of mV at rest. One cell far below the rest points to that module." },
+  cellvolt: { means: "The battery controller's own circuit for detecting open cell-sensing lines is malfunctioning, so it cannot be sure its cell voltage readings are connected.",
+    causes: "Internal fault of the battery controller.",
+    todo: "Check the Cells tab for missing or frozen readings. " + HV_WARN },
   bypass: { means: "Fault in the cell balancing (bypass) switches that bleed down high cells to keep the pack even.",
     causes: "Battery controller fault or sensing harness fault.",
     todo: "The pack may drift out of balance over time; watch Delta on the Cells tab. " + HV_WARN },
   dlc: { means: "The battery controller's check of another control unit over the diagnostic link failed. The name says which unit.",
     causes: "That unit is not responding normally, or a communication problem.",
     todo: "Read that unit's own codes. " + CHECK_12V },
-  overcurrent: { means: "The battery saw more current than its limit allows.",
+  overcurrent: { means: "The battery carried more current than its limit allows for long enough that its estimated temperature became excessive.",
     causes: "A short or fault in an HV load, a current sensor fault, or a mismatch between the battery and the car after a non-original pack was fitted.",
     todo: "If it repeats, stop driving and have it checked. " + HV_WARN },
   overvolt: { means: "A cell in the numbered battery module went above its maximum allowed voltage.",
@@ -1067,13 +1137,13 @@ const DTC_FAMILY = {
   overtemp: { means: "The battery pack temperature went above its limit.",
     causes: "Repeated quick charging and hard driving in hot weather, or a temperature sensor fault.",
     todo: "Let the pack cool; avoid quick charging until it has. Check the Pack Thermistors on the Battery tab." },
-  cellctl: { means: "The battery controller found its own cell-voltage measurement unreliable (for example the sum of cell voltages does not match the total pack voltage).",
-    causes: "Battery controller fault, sensing harness, or a module connection problem.",
-    todo: "Compare Pack V with the cell readings on the Cells tab. " + HV_WARN },
+  cellctl: { means: "The spread between the highest and lowest cell voltage is too large with the pack at rest: at least one cell is well away from the others.",
+    causes: "A weak or failing cell in one module, or the battery controller's measurement.",
+    todo: "Check Min, Max and Delta on the Cells tab with the car at rest. A healthy pack is usually within a few tens of mV. One cell far below the rest points to that module. " + HV_WARN },
   heater: { means: "Fault in the battery heater system (fitted for cold climates): its relay or control.",
     causes: "Heater relay stuck or open, heater element or wiring.",
     todo: "Mostly matters in freezing weather. " + HV_WARN },
-  parallel: { means: "The battery's parallel-cell diagnosis found a problem inside a cell group: one of the cells wired in parallel is not sharing the load properly.",
+  parallel: { means: "The battery controller saw a sudden voltage jump in one battery module, which points to a cell or internal connection in that module not behaving normally.",
     causes: "A failing cell or a poor internal connection within a module.",
     todo: "Nissan covered this code in a 2019-2022 Leaf battery recall campaign; a dealer can check your VIN. " + HV_WARN }
 };
@@ -1201,24 +1271,288 @@ const DTC_INV = (() => {
   return t;
 })();
 
-// On-board charger / PDM (2011-2013 VC section; partial list)
+// On-board charger / PDM (2011 VC section)
 const DTC_CHG = { U1000:["CAN COMM CIRCUIT","can",""], U1008:["QUICK CHARGER COMM","chgcomm",""], U100A:["CAN COMM ERROR","chgcomm",""], U100B:["QUICK CHARGER COMM","chgcomm",""],
-  U1010:["ON BOARD CHARGER","chgunit",""], B2801:["Q/CHG ACTIVATION SIG ERROR","qchg",""], B2802:["Q/CHG ISOLATION SIGNAL ERROR","qchg",""], B2803:["Q/CHG PERMIT SIGNAL ERROR","qchg",""],
-  B2813:["ON BOARD CHARGER","chgunit",""], B2814:["ON BOARD CHARGER","chgunit",""], B2820:["QUICK CHARGER","qchg",""], B2827:["NORMAL CHARGE RELAY","chargerelay",""],
-  B2830:["QUICK CHARGE VOLTAGE SENSOR","qchg",""], B2840:["ON BOARD CHARGER / PD MODULE","chgunit",""], B2850:["ON BOARD CHARGER / PD MODULE","chgunit",""],
-  B2900:["ON BOARD CHARGER","chgunit",""], B2902:["ON BOARD CHARGER","chgunit",""] };
+  U1010:["CONTROL UNIT (CAN)","canctl",""], B2801:["Q/CHG ACTIVATION SIG ERROR","qchg",""], B2802:["Q/CHG ISOLATION SIGNAL ERROR","qchg",""], B2803:["Q/CHG PERMIT SIGNAL ERROR","qchg",""],
+  B2813:["ON BOARD CHARGER","chgunit",""], B2814:["ON BOARD CHARGER","chgunit",""], B2820:["QUICK CHARGER","qchg",""], B2821:["12V POWER SUPPLY","chg12",""], B2827:["NORMAL CHARGE RELAY","chargerelay",""],
+  B2830:["QUICK CHARGE VOLTAGE SENSOR","qchg",""], B2840:["ON BOARD CHARGER / PD MODULE","chgunit",""], B2850:["OBC TEMP SENSOR","chgunit",""], B2880:["F/S CHG RELAY","chargerelay",""],
+  B28A0:["NORMAL CHARGE INTERLOCK (AC)","chgport",""], B28B0:["NORMAL CHARGE INTERLOCK (DC)","chgport",""], B2900:["ON BOARD CHARGER","chgunit",""], B2902:["ON BOARD CHARGER","chgunit",""],
+  B2980:["QUICK CHARGE PORT TEMP","chgport",""], B29A0:["N/CHG PORT ENGAGEMENT ERROR","chgport",""], B29C1:["EVSE","chgport",""] };
+
+
+// EPS (2013 STC), combination meter (MWI), IPDM E/R (PCS), VSP (2011), TCU (AV)
+const DTC_EPS = { C1601:["BATTERY VOLT","eps",""], C1604:["TORQUE SENSOR","eps",""], C1606:["EPS MOTOR","eps",""], C1607:["EEPROM","eps",""], C1608:["CONTROL UNIT","eps",""], C1609:["CAN VHCL SPEED","eps",""], U1000:["CAN COMM CIRCUIT","can",""] };
+const DTC_METER = { U1000:["CAN COMM CIRCUIT","can",""], U1010:["CONTROL UNIT (CAN)","canctl",""], B2205:["VEHICLE SPEED","meter",""] };
+const DTC_IPDM = { U1000:["CAN COMM CIRCUIT","can",""], B2098:["IGN RELAY ON","ipdm",""], B2099:["IGN RELAY OFF","ipdm",""] };
+const DTC_VSP = { U1431:["COMM CIRCUIT","vsp",""], U1000:["CAN COMM CIRCUIT","can",""] };
+const DTC_TCU = { U1000:["CAN COMM CIRC","can",""], U1010:["CONTROL UNIT (CAN)","canctl",""], U1A00:["ACC NO CONN","tcu",""], U1A01:["INTERNAL ERROR (TCU)","tcu",""], U1A02:["TEL COMMUNICATION MODULE","tcu",""],
+  U1A03:["SIM CARD","tcu",""], U1A04:["VIN UNFINISHED","tcu",""], U1A05:["USB COMM","tcu",""], U1A07:["TEL ANTENNA SHORT","tcu",""], U1A08:["TEL ANTENNA NO CONN","tcu",""] };
+
+// A/C auto amp (2013 HAC, heat-pump type)
+const DTC_HVAC = (() => {
+  const t = { U1000:["CAN COMM CIRCUIT","can",""], U1010:["CONTROL UNIT (CAN)","canctl",""] };
+  const add = (codes, name, f) => codes.forEach(c => t["B" + c] = [name, f, ""]);
+  add(["2578","2579"],"IN-VEHICLE SENSOR","cabinsens"); add(["257B","257C"],"AMBIENT SENSOR","cabinsens"); add(["2581","2582"],"INTAKE SENSOR","cabinsens"); add(["2630","2631"],"SUNLOAD SENSOR","cabinsens");
+  add(["2770"],"PTC HEATER CIRCUIT","ptc"); add(["2771"],"PTC HEATER OVERHEAT PROTECT","ptc"); add(["2772"],"PTC HEATER VOLTAGE","ptc"); add(["2773"],"PTC HEATER CIRCUIT 1","ptc"); add(["2774"],"PTC HEATER CIRCUIT 2","ptc");
+  add(["2777"],"PTC HEATER LIN COMMUNICATION","ptc"); add(["2779"],"PTC HEATER COMMUNICATION","ptc"); add(["277B"],"HVAC LIN COMMUNICATION","hvaclin");
+  add(["27A0","27A1"],"INTAKE DOOR MOTOR","hvacdoor"); add(["27A2","27A3","27A4","27A5"],"AIR MIX DOOR MOTOR","hvacdoor"); add(["27A6","27A7","27A8","27A9"],"MODE DOOR MOTOR","hvacdoor");
+  add(["27B1"],"COMP LOW VOLTAGE","compressor"); add(["27B2"],"COMP HIGH VOLTAGE","compressor"); add(["27B3"],"COMP INTNL COMM","compressor"); add(["27B4"],"COMP LO VOL SYS","compressor");
+  add(["27B5","27B6","27BF"],"COMP INTNL CIRC","compressor"); add(["27B7"],"COMP CURNT SENS","compressor"); add(["27B8"],"COMP OVER LOADED","compressor"); add(["27B9","27CE"],"COMP OVERHEAT","compressor");
+  add(["27BA"],"COMP SYSTEM","compressor"); add(["27BB"],"COMP HI VOL SYS","compressor"); add(["27BC"],"COMP COMM ERROR HVAC->COMP","compressor"); add(["27BE"],"COMP INTNL SYS","compressor");
+  add(["27C0"],"COMP COMM ERROR COMP->HVAC","compressor"); add(["27C1"],"A/C AUTO AMP. LIN COMM","hvaclin");
+  add(["27C2","27C3"],"PTC OUT AIR TEMP SENS","cabinsens"); add(["27C4","27C5"],"A/C UNIT CASE TEMP SENS","cabinsens"); add(["27C6","27C7"],"COMP DISCHG TEMP SENS","cabinsens"); add(["27C8","27C9"],"COMP SUCTION TEMP SENS","cabinsens");
+  add(["27CC"],"COMP VOL LIMIT","compressor"); add(["27CD"],"COMP MTR CURRNT LMT","compressor");
+  add(["27F0","27F1","27F2"],"2-WAY TYPE VALVE CIRC","hvacvalve"); add(["27F3","27F4","27F5"],"3-WAY TYPE VALVE CIRC","hvacvalve"); add(["27FF"],"CONFIG NOT IMPLEM","hvaclin");
+  return t;
+})();
+
+// Electric shift control module (2013 TM)
+const DTC_SHIFT = { P0571:["BRAKE SWITCH A","shiftsw",""], P0705:["TRANSMISSION RANGE SENSOR A","shiftsw",""], P0706:["TRANSMISSION RANGE SENSOR A","shiftsw",""], P0780:["SHIFT ERROR","parkact",""],
+  P1722:["VEHICLE SPEED","shiftsw",""], P1802:["CONTROL MODULE","shiftmod",""], P1803:["CONTROL MODULE","shiftmod",""], P1804:["CONTROL MODULE","shiftmod",""],
+  P1811:["ELECTRIC SHIFT POWER SUPPLY RELAY","shiftpwr",""], P1895:["MOTOR SPEED","parkact",""], P1896:["SHIFT POWER SUPPLY","shiftpwr",""], P1897:["ENCODER ERROR","parkact",""],
+  P1899:["MOTOR A","parkact",""], P189A:["MOTOR A","parkact",""], P189D:["BACK UP VOLTAGE","shiftpwr",""], P18A3:["CONTROL MODULE","shiftmod",""], P18A4:["CONTROL MODULE","shiftmod",""],
+  P18A7:["SHIFT SIGNAL OFF","shiftsw",""], P18A8:["P POSITION SWITCH","shiftsw",""], P18A9:["PARKING ACTUATOR FUNCTION","parkact",""], P18AB:["IGNITION SWITCH","shiftsw",""],
+  P18AC:["PARKING ACTUATOR RELAY A","parkact",""], P18AE:["STUCK IN SHIFT","parkact",""], P18AF:["CONTROL MODULE","shiftmod",""], P18B0:["CONTROL MODULE","shiftmod",""],
+  P18B1:["CONTROL MODULE","shiftmod",""], P18B2:["CONTROL MODULE","shiftmod",""], U1000:["CAN COMM CIRCUIT","can",""], U1010:["CONTROL UNIT (CAN)","canctl",""], U1086:["CAN ERROR","commerr",""] };
+
+// BCM (2013 BCS). Names here are short descriptions, not the exact CONSULT wording.
+const DTC_BCM = (() => {
+  const t = { U0293:["Lost communication with EV control unit","bcmcomm",""], U0415:["Vehicle speed signal (CAN)","bcmcomm",""], U1000:["CAN COMM CIRCUIT","can",""], U1010:["CONTROL UNIT (CAN)","canctl",""],
+    B2192:["ID mismatch, BCM and EV control unit","bcmimmo",""], B2193:["Chain mismatch, BCM and EV control unit","bcmimmo",""], B2195:["Anti-scanning","bcmimmo",""], B2196:["Dongle unit","bcmimmo",""], B2198:["Immobiliser antenna","bcmimmo",""],
+    B2555:["Stop lamp circuit","bcmstart",""], B2556:["Push-button start switch","bcmstart",""], B2557:["Vehicle speed","bcmcomm",""], B2562:["Low voltage","bcmstart",""],
+    B2601:["Shift P signal","bcmstart",""], B2602:["Shift P diagnosis","bcmstart",""], B2603:["Shift position","bcmstart",""], B2604:["Shift P/N diagnosis (CAN)","bcmstart",""],
+    B2614:["Accessory relay request","bcmstart",""], B2616:["Ignition relay 2 request","bcmstart",""], B2617:["Starter relay request","bcmstart",""], B2618:["Ignition relay 1 request","bcmstart",""], B261A:["Push-button start switch","bcmstart",""],
+    B261E:["Vehicle type configuration","bcmstart",""], B26F1:["Ignition relay stuck off","bcmstart",""], B26F2:["Ignition relay stuck on","bcmstart",""], B26F6:["Ignition relay control","bcmstart",""],
+    B26F7:["Key antenna driver communication","bcmkey",""], B26FC:["Key registration missing","bcmimmo",""], C1729:["Vehicle speed signal","bcmcomm",""] };
+  [["2621","Inside key antenna 1"],["2622","Inside key antenna 2"],["2623","Inside key antenna 3"],["2626","Outside key antenna 1"],["2627","Outside key antenna 2"],["2628","Outside key antenna 3"]].forEach(([c,n]) => t["B"+c] = [n,"bcmkey",""]);
+  const w = ["front left","front right","rear right","rear left"];
+  w.forEach((p, i) => { t["C" + (1704 + i)] = ["Low tire pressure, " + p, "tpms", ""]; t["C" + (1708 + i)] = ["No tire sensor data, " + p, "tpms", ""]; t["C" + (1716 + i)] = ["Tire pressure data error, " + p, "tpms", ""]; });
+  return t;
+})();
+
+// Airbag diagnosis sensor unit (2013 SRC)
+const DTC_SRS = { U1000:["CAN COMMUNICATION FAILURE","can",""], U1010:["CAN COMMUNICATION FAILURE [CONTROL UNIT]","canctl",""],
+  B0001:["DRIVER AIRBAG MODULE CIRCUIT","airbag",""], B0002:["DRIVER AIRBAG MODULE 2ND CIRCUIT","airbag",""], B0010:["ASSIST AIRBAG MODULE CIRCUIT","airbag",""], B0011:["ASSIST AIRBAG MODULE 2ND CIRCUIT","airbag",""],
+  B0020:["SIDE AIRBAG MODULE LH CIRCUIT","airbag",""], B0021:["CURTAIN AIRBAG MODULE LH CIRCUIT","airbag",""], B0028:["SIDE AIRBAG MODULE RH CIRCUIT","airbag",""], B0029:["CURTAIN AIRBAG MODULE RH CIRCUIT","airbag",""],
+  B0091:["B-PILLAR SATELLITE SENSOR LH","airbag",""], B0093:["DOOR SATELLITE SENSOR LH","airbag",""], B0094:["CRASH ZONE SENSOR","airbag",""], B0096:["B-PILLAR SATELLITE SENSOR RH","airbag",""], B0098:["DOOR SATELLITE SENSOR RH","airbag",""],
+  B00A0:["OCCUPANT DETECTION SENSOR / UNIT","airbag",""], B00D5:["PASSENGER AIRBAG INDICATOR CIRCUIT","airbag",""], B1421:["FRONTAL COLLISION DETECTION","airbag",""], B1422:["SIDE COLLISION DETECTION","airbag",""], B1425:["REAR COLLISION DETECTION","airbag",""],
+  B1428:["SEAT BELT BUCKLE SW LH CIRCUIT","airbag",""], B1429:["SEAT BELT BUCKLE SW RH CIRCUIT","airbag",""], B1430:["FRONT PRE-TEN LH CIRCUIT","airbag",""], B1431:["FRONT PRE-TEN RH CIRCUIT","airbag",""], B1432:["FRONT PRE-TEN2 LH CIRCUIT","airbag",""], B142A:["IGN VOLTAGE","airbag",""] };
 
 // Multi AV control unit (2013 AV section)
 const DTC_AV = { U1000:["CAN COMM CIRC","can",""], U1010:["CONTROL UNIT (CAN)","canctl",""], U121F:["CONTROL UNIT","avunit",""], U1244:["GPS ANTENNA CONN","avconn",""],
   U1258:["XM ANTENNA CONN","avconn",""], U1263:["USB OVERCURRENT","avunit",""], U1266:["TCU CONN","avconn",""], U1310:["CONTROL UNIT (AV)","avunit",""],
   U1300:["AV COMM CIRCUIT","avconn",""], U1240:["SWITCH CONN","avconn",""] };
 
-const DTC_TABLES = { "797": DTC_VCM, "79B": DTC_LBC, "740": DTC_ABS, "70E": DTC_BRK, "784": DTC_INV, "792": DTC_CHG, "747": DTC_AV };
+const DTC_TABLES = { "797": DTC_VCM, "79B": DTC_LBC, "740": DTC_ABS, "70E": DTC_BRK, "784": DTC_INV, "792": DTC_CHG, "747": DTC_AV,
+  "742": DTC_EPS, "743": DTC_METER, "744": DTC_HVAC, "73F": DTC_VSP, "746": DTC_TCU, "74D": DTC_IPDM, "79D": DTC_SHIFT, "745": DTC_BCM, "752": DTC_SRS };
+
+// ---------------------------------------------------------------------------------------------
+// Per-code detail: [when the control unit sets the code, parts the service manual lists to check]
+// Summarised from the DTC Logic pages of the same manuals (2013-2015). Thresholds can differ on 2018+.
+// ---------------------------------------------------------------------------------------------
+const W = "wiring or connectors";
+const DTC_DETAIL = {
+  "797": (() => {
+    const d = {
+      U1000:["CAN communication with the VCM, or on the EV-system CAN, is lost for 2 seconds or more.","CAN wiring, any control unit on the bus"],
+      U1010:["The VCM's CAN controller fails its start-up self-check.","VCM"],
+      P0A00:["Coolant temperature sensor voltage is below 0.1 V or above 4.9 V for 2.5 seconds.",W+", coolant temperature sensor"],
+      P0A0B:["The interlock circuit voltage is too high for 0.5 seconds before the M/C relay switches on.",W+", VCM, PDM"],
+      P0A8D:["12V supply is below 10 V for 10 seconds in READY.",W+", DC/DC converter, IPDM E/R"],
+      P0A8E:["12V supply is ABOVE 16 V for about 25 seconds in READY (over-voltage, not low voltage).","12V battery, voltage signal wiring, DC/DC converter, VCM"],
+      P0A8F:["12V supply is below 12 V for 10 seconds with the shifter out of Park.",W+", DC/DC converter, IPDM E/R"],
+      P0A94:["VCM supply is below about 12.5 V for 2.5 seconds in READY while the DC/DC converter reports a fault.","DC/DC converter, VCM"],
+      P0AA0:["During start-up the inverter already sees high voltage (about 240 V for 9 seconds, or 190 V for a minute) when the relay should still be open: main relay stuck closed.",W+", battery junction box, electric compressor, PTC heater, inverter, HV harness"],
+      P0AA1:["Inverter voltage stays at 160 V or more and does not fall as expected: main relay stuck closed.",W+", battery junction box, electric compressor, PTC heater, inverter, HV harness"],
+      P0AA2:["Open circuit or very high resistance in the drive (coil) circuit of system main relay 1 for 2.5 seconds. This is the low-voltage control wiring to the relay, not the relay contacts.",W+" between the VCM and the battery, battery junction box"],
+      P0AA4:["The inverter still sees 100 V or more while shutting down from READY or charging: main relay stuck closed.",W+", battery junction box, electric compressor, PTC heater, inverter, HV harness"],
+      P0AA5:["Open circuit or very high resistance in the system main relay drive (coil) circuit for 2.5 seconds. This is the low-voltage control wiring to the relay, not the relay contacts.",W+" between the VCM and the battery, battery junction box"],
+      P0AA6:["Insulation resistance calculated from the battery's isolation sensor is 380 kilo-ohms or less.","HV harness or connectors, electric compressor, PTC heater, traction motor, PDM, Li-ion battery"],
+      P1550:["12V battery current sensor output does not change as expected during READY or charging.",W+", 12V battery current sensor"],
+      P1551:["12V battery current sensor voltage is too low.",W+", 12V battery current sensor"],
+      P1552:["12V battery current sensor voltage is too high.",W+", 12V battery current sensor"],
+      P1554:["12V battery current sensor output is below its expected value while battery voltage is high enough.",W+", 12V battery current sensor"],
+      P1556:["12V battery temperature sensor signal stays at 0.1 V or less for 5 seconds.",W+", 12V battery current sensor"],
+      P1557:["12V battery temperature sensor signal stays at about 4.8 V or more for 5 seconds.",W+", 12V battery current sensor"],
+      P155A:["12V battery temperature reads 50 C or more for 10 seconds while coolant is cool and the car is moving (implausible).",W+", 12V battery current sensor"],
+      P1564:["Cruise control steering switch voltage is out of range or a switch is stuck on.",W+", ASCD steering switch, VCM"],
+      P1572:["Stop lamp switch and brake pedal position switch disagree while driving.",W+", brake pedal position switch, stop lamp switch, switch adjustment, VCM"],
+      P1574:["Two vehicle speed signals differ by more than allowed.","Electrically-driven intelligent brake unit, traction motor, VCM"],
+      P1805:["No stop lamp signal reaches the VCM for a long time while driving.",W+", stop lamp switch"],
+      P2122:["Accelerator pedal sensor 1 voltage too low.",W+", accelerator pedal position sensor 1"],
+      P2123:["Accelerator pedal sensor 1 voltage too high.",W+", accelerator pedal position sensor 1"],
+      P2127:["Accelerator pedal sensor 2 voltage too low.",W+", accelerator pedal position sensor 2"],
+      P2128:["Accelerator pedal sensor 2 voltage too high.",W+", accelerator pedal position sensor 2"],
+      P2138:["Accelerator pedal sensors 1 and 2 do not agree with each other.",W+", accelerator pedal position sensor"],
+      P3100:["At start-up the VCM gets no EV-system CAN signal from the battery controller (LBC) or the inverter for 5 seconds or more.",W+", LBC, traction motor inverter, VCM"],
+      P3101:["The VCM's internal calculation check failed.","VCM"],
+      P3102:["The Li-ion battery ID is detected as invalid.","Battery or battery controller replaced without registration, Li-ion battery, battery controller"],
+      P3117:["The VCM detects reduced insulation resistance in the A/C system.","Electric compressor, A/C refrigerant (wrong oil or gas), PTC heater"],
+      P311C:["High-voltage circuit current, input voltage or pre-charge conditions are out of range for a set time.","HV circuit, battery junction box, inverter, PDM, electric compressor, PTC heater"],
+      P312A:["EV-system CAN traffic does not stop for about 25 seconds before the VCM shuts itself off.",W+", LBC, inverter, charger, shift control, A/C amp, TCU, VCM"],
+      P312B:["At restart the inverter and PDM fail to wake for 30 seconds or more.",W+", inverter, PDM, VCM"],
+      P312C:["Inverter voltage stays at 54 V or more for 14 seconds after READY is switched off or during charging.","Traction motor inverter, VCM"],
+      P3130:["Inverter voltage stays at 54 V or more for 14 seconds after READY is switched off or during charging.","Traction motor inverter, VCM"],
+      P312D:["The quick charger does not become ready within 60 seconds before a quick charge starts.",W+", PDM, VCM, the charging station"],
+      P312E:["Shutting down from READY: battery current stays above about 5.5 A, or the inverter is not ready to discharge, for about 25 seconds.",W+", LBC, inverter, A/C amp, PDM, VCM"],
+      P312F:["Shutting down from charging: battery current does not fall to about 5.5 A or less with the inverter ready within 10 seconds.",W+", LBC, inverter, A/C amp, PDM, VCM"],
+      P3131:["Before shutdown a unit on the EV CAN stays awake with no activation request for more than 31 minutes.",W+", LBC, inverter, PDM, shift control, A/C amp, TCU, VCM"],
+      P3135:["The VCM received a collision signal from the airbag unit.","Airbag deployment, airbag diagnosis sensor unit, CAN signal, VCM"],
+      P3137:["The VCM received a collision signal from the airbag unit.","Airbag deployment, airbag diagnosis sensor unit, CAN signal, VCM"],
+      P3141:["The charger's insulation-loss protection during charging has repeated more than the allowed number of times.","PDM"],
+      P315C:["The VCM has detected P31CA or P31CB (quick charge relay stuck).",W+", charge relay, PDM"],
+      P315E:["The torque request signal from the ABS/VDC unit is faulty for 2 seconds.","ABS actuator and electric unit, VCM"],
+      P316A:["The VCM received an invalid motor speed value from the inverter.","Traction motor inverter"],
+      P316F:["PDM charging power is below 0.1 kW when it should be charging.",W+", PDM, VCM"],
+      P3175:["The VCM detects a CAN error from the electric shift control module.","VCM"],
+      P3176:["Pre-charging fails for 5 seconds or more before READY or before charging starts.","HV harness, LBC, PDM, traction motor inverter, VCM"],
+      P3177:["At start-up the PDM or the inverter does not permit EV system activation.","Charging system, traction motor system, EVSE or quick charger"],
+      P3178:["At start-up the battery controller (LBC) or the inverter does not permit EV system activation.",W+", Li-ion battery system, traction motor system"],
+      P317D:["Estimated motor torque does not match the command, or the power difference reaches 54 kW or more.","Traction motor inverter, VCM"],
+      P3183:["A battery controller (LBC) calculation result is wrong for about 3 seconds after the M/C relay turns on.","LBC, VCM"],
+      P318A:["Target and actual shift positions differ for 1.6 seconds.","Electric shift system, shift control module"],
+      P318B:["The VCM receives an invalid shift position signal.","Electric shift system, shift control module"],
+      P318C:["Actual shift position differs from the position reported by the shift control module.","Shift control module"],
+      P318D:["The VCM itself has not been able to transmit on CAN for 2 seconds or more.","VCM"],
+      P31B6:["The VCM received an error signal from the IPDM E/R over CAN.","CAN communication, IPDM E/R, VCM"],
+      P31B7:["The VCM received an error signal from the airbag unit over CAN.","CAN communication, airbag diagnosis sensor unit, VCM"],
+      P31B8:["The VCM received an error signal from the TCU (telematics unit) over CAN.","CAN communication, TCU, VCM"],
+      P31BA:["The VCM received an error signal from the BCM over CAN.","CAN communication, BCM, VCM"],
+      P31CA:["The PDM reports the quick charge relay (negative side) stuck.",W+", quick charge relay, PDM"],
+      P31CB:["The PDM reports the quick charge relay (positive side) stuck.",W+", quick charge relay, PDM"],
+      P31D3:["Voltage is present on the relay output at power-on although the VCM has not switched the M/C relay on.",W+", M/C relay stuck on"],
+      P31D4:["Open circuit or very high resistance in the pre-charge relay drive (coil) circuit for 2.5 seconds or more after power-up. This is the low-voltage control wiring, not the relay contacts.",W+" between the VCM and the battery, battery junction box, VCM"],
+      P31D5:["The inverter sees 100 V or more before charging or READY, when the HV bus should be dead.",W+", battery junction box, inverter, VCM"],
+      P31D6:["The VCM detects the fail-safe (F/S) relay stuck on.",W+", IPDM E/R, VCM"],
+      P31D7:["The VCM detects the fail-safe (F/S) relay open.",W+", IPDM E/R, VCM"],
+      P31D8:["The charge connector lock relay shows voltage while it is switched off.",W+", lock relay stuck on"],
+      P31DB:["System main relay 1 drive circuit shorted to ground for 2.5 seconds or more.",W+", battery junction box, VCM"],
+      P31DC:["System main relay 2 drive circuit shorted to ground for 2.5 seconds or more.",W+", battery junction box, VCM"],
+      P31DD:["Pre-charge relay drive circuit shorted to ground for 2.5 seconds or more.",W+", pre-charge relay"],
+      P31DE:["The main relay was forced open under load as a fail-safe often enough to reach its wear limit.","Battery junction box (relay wear), EV control system"],
+      P31E0:["The HV connector detection (interlock) circuit voltage is too low in READY or power ON.",W+", PDM"],
+      P31E1:["The battery controller reports an HV harness connection fault.","Harness and connectors inside the battery, HV harness, service plug"],
+      P31E5:["One of the VCM's two 12V supplies drops to about 3 V or less with the power switch on.",W+", fuse"],
+      P31E7:["Set whenever the VCM detects P0AA6 (isolation fault).","Diagnose P0AA6"],
+      P31E8:["Water pump feedback signal is outside its valid ranges for 30 seconds.",W+", electric water pump, VCM"],
+      P31E9:["Water pump feedback signal indicates a pump fault for 30 seconds.",W+", electric water pump, VCM"],
+      P31EC:["Water pump feedback indicates it is running dry for 30 seconds.",W+", electric water pump, air in the coolant, low coolant"],
+      P31EE:["Refrigerant pressure sensor signal is stuck near 0 V or above 4.7 V for 2.5 seconds.",W+", refrigerant pressure sensor, VCM"],
+      P31F2:["A timer-charge setting sent from the navigation unit did not complete within 5 seconds.","AV control unit, VCM"]
+    };
+    const grp = (codes, when, parts) => codes.forEach(c => d["P" + c] = [when, parts]);
+    grp(["316C","316D","316E","3170","3171"], "The PDM (charger) told the VCM it has stored a fault code of its own.", "PDM: read the Charger module's codes");
+    grp(["3172","3173"], "The VCM received an error signal from the PDM over the EV-system CAN.", "PDM");
+    grp(["3179","317A","317B"], "The VCM received an error signal from the traction motor inverter over CAN.", "Traction motor inverter: read the Inverter module's codes");
+    grp(["317E","3180","3182"], "The VCM received an error signal from the battery controller (LBC) over CAN.", "Li-ion battery system: read the LBC's codes");
+    grp(["3187","3188","3189"], "The electric shift control module told the VCM it has stored a fault code.", "Electric shift control module");
+    grp(["3191","319C","31A7"], "The VCM detected an error in the CAN signal from the traction motor inverter.", "CAN communication, traction motor inverter, VCM");
+    grp(["3193","319E","31A9"], "The VCM detected an error in the CAN signal from the battery controller (LBC).", "CAN communication, LBC, VCM");
+    grp(["3194","319F","31AA"], "The VCM detected an error in the CAN signal from the ABS unit.", "CAN communication, ABS actuator and electric unit, VCM");
+    grp(["3195","31A0","31AB"], "The VCM detected an error in the CAN signal from the electrically-driven intelligent brake unit.", "CAN communication, brake unit, VCM");
+    grp(["3196","31A1","31AE"], "The VCM detected an error in the CAN signal from the PDM (charger).", "CAN communication, PDM, VCM");
+    grp(["3197","31A2","31AD"], "The VCM detected an error in the CAN signal from the electric shift control module.", "CAN communication, shift control module, VCM");
+    grp(["31AF","31B3"], "The VCM detected an error in the CAN signal from the A/C auto amp.", "CAN communication, A/C auto amp, VCM");
+    grp(["31B0","31B4"], "The VCM detected an error in the CAN signal from the navigation/audio (AV) unit.", "CAN communication, AV control unit, VCM");
+    grp(["31B2","31B5"], "The VCM detected an error in the CAN signal from the combination meter.", "CAN communication, combination meter, VCM");
+    grp(["31C5","31C6","31C7"], "The VCM detected a malfunction in itself.", "VCM");
+    return d;
+  })(),
+  "784": (() => {
+    const d = {
+      P0A1B:["The inverter detected a fault inside itself.","Traction motor inverter"],
+      P0A2C:["Motor temperature sensor signal lost for 2 seconds or more.",W+", traction motor, inverter"],
+      P0A2D:["Motor temperature sensor reads its maximum value for 2 seconds or more.",W+", traction motor, inverter"],
+      P0A2F:["Motor temperature above its usable limit for 2 seconds or more.","Inverter, traction motor, high-voltage cooling system"],
+      P0A3F:["Fault in the resolver (motor position sensor) detection circuit.",W+", traction motor, inverter"],
+      P0A44:["Motor speed read from the resolver is too high.",W+", traction motor, inverter"],
+      P0A78:["The inverter detected a malfunction in itself.","Traction motor inverter"],
+      P0A8D:["The inverter's 12V supply dropped to about 8 V or less.","Wiring, fuse, connectors, inverter, M/C relay"],
+      P0BE5:["The two U-phase current sensors disagree.","Traction motor inverter"], P0BE6:["U-phase current sensor value abnormal.","Traction motor inverter"],
+      P0BE9:["The two V-phase current sensors disagree.","Traction motor inverter"], P0BEA:["V-phase current sensor value abnormal.","Traction motor inverter"],
+      P0C79:["High voltage at the inverter is about 500 V or more, or outside its working range.","Inverter, HV harness or connector, Li-ion battery, other HV parts"],
+      P318E:["The inverter cannot receive the EV-system CAN signal from the VCM.","VCM"],
+      P3193:["The inverter received no EV-system CAN signal from the battery controller (LBC) for 2 seconds or more.","Li-ion battery controller"],
+      P3197:["The inverter received no EV-system CAN signal from the VCM for 2 seconds or more.","VCM"],
+      P3199:["The inverter detected a CAN data error from the VCM.","VCM"], P31A2:["The inverter detected a CAN data error from the VCM for 2 seconds or more.","VCM"],
+      P31A4:["The inverter detected a CAN data error from the VCM.","VCM"], P31AD:["The inverter detected a CAN data error from the VCM for 2 seconds or more.","VCM"], P325A:["The inverter detected a CAN data error from the VCM for 2 seconds or more.","VCM"],
+      P319E:["The inverter detected a CAN data error from the battery controller for 2 seconds or more.","Li-ion battery controller"],
+      P31A9:["The inverter detected a CAN data error from the battery controller for 2 seconds or more.","Li-ion battery controller"],
+      P3240:["Abnormal inverter output voltage caused by abnormal motor current.","Inverter, traction motor, HV harness or connector, Li-ion battery"],
+      P3241:["No current flows in one phase of the traction motor.","Inverter, traction motor"],
+      P3242:["U-phase current sensor 2 value abnormal.","Traction motor inverter"], P3243:["V-phase current sensor 2 value abnormal.","Traction motor inverter"],
+      P3244:["The battery controller's and the inverter's high-voltage readings differ widely for 10 seconds.","Inverter, HV harness or connector, Li-ion battery, other HV parts"],
+      P3245:["Inverter high-voltage sensor malfunction for 0.3 seconds or more.","Traction motor inverter"],
+      P3247:["The inverter's driver-circuit power supply did not come on when the EV system started.","Traction motor inverter"],
+      P3249:["The inverter's driver-circuit power supply is low or has stopped.","Traction motor inverter"],
+      P324A:["Pre-charge did not start within 10 seconds of EV system start.","Inverter, HV harness or connector, Li-ion battery, other HV parts"],
+      P324D:["Inverter IGBT over-current or over-temperature.","Inverter, traction motor, high-voltage cooling system"],
+      P3252:["IGBT temperature rises much faster than normal.","Inverter, high-voltage cooling system"],
+      P325B:["IGBT high-temperature signal stuck on at EV system start.","Traction motor inverter"],
+      P325C:["The resolver correction (offset) value stored in the inverter is still the factory blank value.","Resolver offset not written after inverter or motor replacement"],
+      P325D:["Stored resolver angle data is abnormal.","Traction motor inverter"], P325E:["Stored resolver offset is abnormal.","Traction motor inverter"], P325F:["Stored resolver offset is abnormal.","Traction motor inverter"],
+      U1000:["The inverter could not transmit CAN signals for 2 seconds or more.","CAN wiring or connectors"]
+    };
+    return d;
+  })(),
+  "79B": (() => {
+    const d = {
+      P0A1F:["The battery controller's self-check found a processor malfunction.","Li-ion battery controller"],
+      P3030:["Communication function fault inside the battery controller.","Battery controller, module, wiring or connector"],
+      P3061:["The open-circuit detection circuit in the battery controller is malfunctioning.","Li-ion battery controller"],
+      P3062:["Malfunction of the battery controller's bypass (balancing) switch.","Battery controller, module, wiring or connector"],
+      P3064:["Communication function fault in the battery controller.","Li-ion battery controller"],
+      P30E0:["No CAN signal from the VCM for 2 seconds or more.","CAN line, battery controller, VCM"],
+      P30E2:["No CAN signal from the A/C auto amp for 2 seconds or more.","CAN line, battery controller, A/C auto amp"],
+      P30E3:["No CAN signal from the traction motor inverter for 2 seconds or more.","CAN line, battery controller, inverter"],
+      P30E4:["No CAN signal from the PDM (charger) for 2 seconds or more.","CAN line, battery controller, PDM"],
+      P30FC:["Pack temperature estimated from the current flow is excessively high (sustained over-current).","Battery current sensor, a fault in another system drawing too much current"],
+      P318D:["The battery controller receives no CAN signals at all.","CAN line, battery controller, VCM"],
+      P318E:["No CAN signal from the VCM.","VCM, battery controller, CAN line"],
+      P3191:["No CAN signal from the traction motor inverter.","Inverter, battery controller, CAN line"],
+      P3196:["No CAN signal from the on-board charger.","PDM, battery controller, CAN line"],
+      P3198:["No CAN signal from the A/C auto amp for 2 seconds or more.","CAN line, battery controller, A/C auto amp"],
+      P3199:["Checksum error in data from the VCM.","VCM, battery controller"],
+      P319C:["Checksum error in data from the traction motor inverter.","Inverter, battery controller"],
+      P31A4:["CAN data from the VCM is frozen (not changing).","VCM"],
+      P31A7:["CAN data from the traction motor inverter is frozen (not changing).","Traction motor inverter"],
+      P33D4:["Battery capacity has dropped and internal resistance has risen beyond the limit.","Li-ion battery (degraded)"],
+      P33D5:["Battery current sensor signal voltage too high or too low.","Battery controller, current sensor, system main relay, wiring or connector"],
+      P33D6:["Battery current sensor signal does not follow its expected characteristic.","Li-ion battery controller"],
+      P33DF:["Isolation resistance monitor signal voltage too high.","Li-ion battery controller"],
+      P33E0:["Isolation resistance monitor signal voltage too low.","Li-ion battery controller"],
+      P33E1:["Isolation resistance monitor signal is not varying as it should.","Li-ion battery controller"],
+      P33E2:["Battery pack temperature excessively high.","Over-charging caused by an inverter or VCM fault"],
+      P33E6:["With no load on the pack, the difference between the highest and lowest cell voltage exceeds the allowed range.","Battery controller, a battery module (weak cell)"],
+      P33EA:["Battery heater relay command and relay status do not match.","Battery controller, heater relay unit, wiring or connector"],
+      P33EB:["A battery temperature sensor's reading has drifted from the others.","Battery temperature sensor"],
+      P33ED:["A sudden voltage fluctuation was detected in a battery module.","Battery module"],
+      P33EE:["In extreme cold the battery stays cold after the heater has run for its set time.","Battery controller, heater relay unit, battery heater, wiring or connector"],
+      U1000:["No CAN signal received for 2 seconds or more.","CAN communication system"]
+    };
+    for (const c of ["33D7","33D9","33DD"]) d["P" + c] = ["A battery temperature sensor signal voltage is too high or too low.", "Battery temperature sensor, battery controller, wiring or connector"];
+    const hx = (n) => "P" + n.toString(16).toUpperCase();
+    for (let n = 1; n <= 24; n++) {
+      d[hx(0x3030 + n)] = [`Communication fault in the battery controller's cell-monitoring channel ${n}.`, "Li-ion battery controller"];
+      d[hx(0x3048 + n)] = [`Analog-to-digital converter malfunction in the battery controller's channel ${n}.`, "Battery controller, module, wiring or connector"];
+      d[hx(0x308A + n)] = [`Open circuit in the cell voltage sensing line of channel ${n}.`, "Battery controller, sensing wiring or connector"];
+    }
+    for (let n = 1; n <= 48; n++) {
+      d[hx(0x3301 + n)] = [`A cell voltage in module ${n} went above the allowed working range.`, "Over-charging caused by an inverter or VCM fault, the module, battery controller, bus bar, wiring or connector"];
+      d[hx(0x3374 + n)] = [`A cell voltage in module ${n} fell below the allowed working range.`, "The module (weak cell), battery controller, bus bar, wiring or connector"];
+    }
+    return d;
+  })()
+};
+
 
 function describeDtc(tx, code) {
   const table = DTC_TABLES[tx] || {};
   const row = table[code] || DTC_COMMON[code];
-  if (row) return { known: true, name: row[0], lamp: row[2] === "x", ...DTC_FAMILY[row[1]] };
+  if (row) {
+    const d = (DTC_DETAIL[tx] || {})[code];
+    return { known: true, name: row[0], lamp: row[2] === "x", when: d ? d[0] : "", parts: d ? d[1] : "", ...DTC_FAMILY[row[1]] };
+  }
   const sys = { P: "powertrain / EV system", C: "chassis (brakes, steering)", B: "body (interior, comfort, charging port)", U: "network communication" }[code[0]];
   const generic = code[1] === "0" || (code[0] === "P" && code[1] === "2");
   return { known: false, name: "No description on file", lamp: false,
@@ -1234,7 +1568,7 @@ function renderDtc(d) {
   const state = (d.st & 0x01) ? ["Active now", "var(--red)"] : ((d.st & 0x08) ? ["Stored (not failing now)", "var(--amber)"] : ((d.st & 0x04) ? ["Pending", "var(--amber)"] : ["Stored", "var(--muted)"]));
   return `<details class="dtc-item"><summary><b>${d.code}</b> &mdash; ${i.known ? i.name : "<i>" + i.name + "</i>"}<br/>
     <span class="dtc-sub">${d.ecu} &middot; <span style="color:${state[1]}">${state[0]}</span>${i.lamp ? " &middot; EV warning light" : ""}</span></summary>
-    <div class="dtc-body"><p><b>What it means.</b> ${i.means}</p><p><b>Common causes.</b> ${i.causes}</p><p><b>What to do.</b> ${i.todo}</p></div></details>`;
+    <div class="dtc-body">${i.when ? `<p><b>When the car sets it.</b> ${i.when}</p>` : ""}<p><b>What it means.</b> ${i.means}</p><p><b>Common causes.</b> ${i.causes}</p>${i.parts ? `<p><b>Parts the manual lists to check.</b> ${i.parts}.</p>` : ""}<p><b>What to do.</b> ${i.todo}</p></div></details>`;
 }
 
 async function scanAllDtcs() {
