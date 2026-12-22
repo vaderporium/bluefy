@@ -259,6 +259,27 @@ function setConnectedUi(connected, label) {
   });
 }
 
+// Diagnostic query / response CAN IDs for the Leaf's control units
+const ECUS = [
+  { name: "VCM (Vehicle Control)", tx: "797", rx: "79A" },
+  { name: "LBC (HV Battery)", tx: "79B", rx: "7BB" },
+  { name: "ABS", tx: "740", rx: "760" },
+  { name: "BCM (Body Control)", tx: "745", rx: "765" },
+  { name: "Inverter / Motor", tx: "784", rx: "78C" },
+  { name: "Brake", tx: "70E", rx: "70F" },
+  { name: "Charger", tx: "792", rx: "793" },
+  { name: "EPS (Steering)", tx: "742", rx: "762" },
+  { name: "Meter", tx: "743", rx: "763" },
+  { name: "HVAC", tx: "744", rx: "764" },
+  { name: "VSP", tx: "73F", rx: "761" },
+  { name: "TCU (Telematics)", tx: "746", rx: "783" },
+  { name: "Multi AV", tx: "747", rx: "767" },
+  { name: "IPDM E/R", tx: "74D", rx: "76D" },
+  { name: "Airbag", tx: "752", rx: "772" },
+  { name: "Shift", tx: "79D", rx: "7BD" }
+];
+const CLEAR_ECUS = ["797", "79B", "740", "745"];
+
 // --- PORTED NISSAN VCM SEED-TO-KEY ALGORITHM (DALA / ZE0 & AZE0) ---
 function computeNissanVcmKey(seedBytes, gen) {
   // 32-bit unsigned seed from VCM 67 01 / 67 11 challenge
@@ -341,7 +362,20 @@ function connectSimulator(simMode = "auto_ok") {
   let activeHeader = "79B";
   let sessionExtended = false;
   let unlocked = false;
-  let dtcs = { "797": ["310209"], "79B": ["310209"], "784": ["C1109"], "745": [] };
+  let fcHeader = "";
+  // 3-byte DTCs per module (P3102 on VCM + LBC until pairing succeeds)
+  let dtcs = { "797": ["310200", "D00000"], "79B": ["310200"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
+  const simRx = (tx) => (ECUS.find(e => e.tx === tx) || {}).rx;
+  const dtcReply = (tx) => {
+    const rx = simRx(tx);
+    const p = [0x59, 0x02, 0xFF];
+    for (const d of dtcs[tx]) p.push(parseInt(d.slice(0,2),16), parseInt(d.slice(2,4),16), parseInt(d.slice(4,6),16), 0x09);
+    const hx = p.map(b => b.toString(16).padStart(2,"0").toUpperCase());
+    if (p.length <= 7) return `${rx}0${p.length}${hx.join("")}\r\r>`;
+    // Like a real ECU: without a flow-control frame addressed to it, only the first frame is sent
+    if (fcHeader !== tx) return `${rx}10${p.length.toString(16).padStart(2,"0").toUpperCase()}${hx.slice(0,6).join("")}\r\r>`;
+    return encodeIsoTp(rx, p);
+  };
   const simSeed = [0xA1, 0xB2, 0xC3, 0xD4];
   const expectedAutoKeyHex = computeNissanVcmKey(simSeed, "ze0")
     .map(b => b.toString(16).padStart(2, "0").toUpperCase())
@@ -367,8 +401,9 @@ function connectSimulator(simMode = "auto_ok") {
     write: async (raw) => {
       const cmd = raw.trim().toUpperCase().replace(/\s+/g, "");
       await new Promise(r => setTimeout(r, 35));
-      if (cmd === "ATZ") { sessionExtended = false; unlocked = false; return onIncomingText("ELM327 v1.5\r\r>"); }
+      if (cmd === "ATZ") { sessionExtended = false; unlocked = false; fcHeader = ""; return onIncomingText("ELM327 v1.5\r\r>"); }
       if (cmd.startsWith("ATSH")) { activeHeader = cmd.slice(4); return onIncomingText("OK\r\r>"); }
+      if (cmd.startsWith("ATFCSH")) { fcHeader = cmd.slice(6); return onIncomingText("OK\r\r>"); }
       if (cmd.startsWith("AT")) return onIncomingText("OK\r\r>");
 
       // Strip single-frame PCI length byte when ATCAF0 is active (e.g. "032101" -> "2101")
@@ -376,15 +411,16 @@ function connectSimulator(simMode = "auto_ok") {
 
       if (activeHeader === "79B") {
         if (svc === "2101") {
-          const p = new Array(42).fill(0);
+          const ze1 = document.getElementById("genSelect").value === "ze1";
+          const o = ze1 ? 2 : 0;
+          const p = new Array(ze1 ? 53 : 41).fill(0);
           p[0]=0x61; p[1]=0x01;
           const cur = Math.round((-15.5 - Math.random()*6)*1024);
           p[2]=(cur>>24)&255; p[3]=(cur>>16)&255; p[4]=(cur>>8)&255; p[5]=cur&255;
           const v = Math.round((baseMv()*96)/10); p[20]=(v>>8)&255; p[21]=v&255;
-          const hx = 8420; p[26]=(hx>>8)&255; p[27]=hx&255;
-          const soc = 784000; p[30]=(soc>>16)&255; p[31]=(soc>>8)&255; p[32]=soc&255;
-          const ahr = 564000; p[33]=(ahr>>16)&255; p[34]=(ahr>>8)&255; p[35]=ahr&255;
-          p[36]=89;
+          const hx = ze1 ? 8622 : 8420; p[28+o]=(hx>>8)&255; p[29+o]=hx&255;
+          const soc = 784000; p[31+o]=(soc>>16)&255; p[32+o]=(soc>>8)&255; p[33+o]=soc&255;
+          const ahr = ze1 ? 1050000 : 564000; p[35+o]=(ahr>>16)&255; p[36+o]=(ahr>>8)&255; p[37+o]=ahr&255;
           return onIncomingText(encodeIsoTp("7BB", p));
         }
         if (svc === "2102") {
@@ -404,8 +440,6 @@ function connectSimulator(simMode = "auto_ok") {
         if (svc === "2183") {
           return onIncomingText("7BB101461834C454146\r7BB2132303236424154\r7BB22303031FFFFFFFF\r\r>");
         }
-        if (svc.startsWith("1902")) return onIncomingText(dtcs["79B"].length ? `7BB07590209${dtcs["79B"].join("")}\r\r>` : "7BB03590209\r\r>");
-        if (svc === "14FFFFFF") { dtcs["79B"] = []; return onIncomingText("7BB0154\r\r>"); }
       }
 
       if (activeHeader === "797") {
@@ -435,19 +469,11 @@ function connectSimulator(simMode = "auto_ok") {
           dtcs["79B"] = [];
           return onIncomingText("79A0471010200\r\r>");
         }
-        if (svc.startsWith("1902")) return onIncomingText(dtcs["797"].length ? `79A07590209${dtcs["797"].join("")}\r\r>` : "79A03590209\r\r>");
-        if (svc === "14FFFFFF") { dtcs["797"] = []; return onIncomingText("79A0154\r\r>"); }
       }
 
-      if (svc.startsWith("1902")) {
-        const rx = activeHeader === "784" ? "78C" : (activeHeader === "797" ? "79A" : "765");
-        const list = dtcs[activeHeader] || [];
-        return onIncomingText(list.length ? `${rx}07590209${list.join("")}\r\r>` : `${rx}03590209\r\r>`);
-      }
-      if (svc === "14FFFFFF") {
-        const rx = activeHeader === "784" ? "78C" : (activeHeader === "797" ? "79A" : (activeHeader === "79B" ? "7BB" : "765"));
-        dtcs[activeHeader] = [];
-        return onIncomingText(`${rx}0154\r\r>`);
+      if (dtcs[activeHeader]) {
+        if (svc.startsWith("1902")) return onIncomingText(dtcReply(activeHeader));
+        if (svc === "14FFFFFF") { dtcs[activeHeader] = []; return onIncomingText(`${simRx(activeHeader)}0154\r\r>`); }
       }
       onIncomingText("NO DATA\r\r>");
     }
@@ -505,15 +531,17 @@ function disconnectTransport() {
 
 function assembleIsoTp(lines, rx) {
   const bytes = [];
+  let total = null;
   for (const raw of lines) {
     const l = raw.replace(/\s+/g, "").toUpperCase();
     if (!l.startsWith(rx)) continue;
     const h = l.slice(rx.length);
     const pci = parseInt(h[0], 16);
+    if (pci === 1) total = parseInt(h.slice(1, 4), 16);
     const data = pci === 0 ? h.slice(2, 2 + parseInt(h[1],16)*2) : (pci === 1 ? h.slice(4) : (pci === 2 ? h.slice(2) : ""));
     for (let i=0; i+1<data.length; i+=2) bytes.push(parseInt(data.slice(i,i+2), 16));
   }
-  return bytes;
+  return total !== null ? bytes.slice(0, total) : bytes;
 }
 
 async function pollTelemetry() {
@@ -523,23 +551,25 @@ async function pollTelemetry() {
     const b01 = assembleIsoTp(await sendCmd(udsReq("2101")), "7BB");
     const b02 = assembleIsoTp(await sendCmd(udsReq("2102")), "7BB");
     const b04 = assembleIsoTp(await sendCmd(udsReq("2104")), "7BB");
-    if (b01.length < 37 || b02.length < 194) return;
+    // 61 01 reply: 41 bytes (24 kWh), 43 (30 kWh) or 53 (ZE1, 2018+). ZE1 shifts Hx/SOC/AHr by two bytes.
+    if (![41, 43, 53].includes(b01.length) || b02.length < 194) return;
+    const ze1 = b01.length === 53;
+    const o = ze1 ? 2 : 0;
 
-    let rawCur = (b01[2]<<24)|(b01[3]<<16)|(b01[4]<<8)|b01[5];
-    if (rawCur & 0x80000000) rawCur -= 0x100000000;
+    const rawCur = ((b01[2]<<24)|(b01[3]<<16)|(b01[4]<<8)|b01[5]) | 0;   // signed 32-bit
     const amps = rawCur / 1024;
     const volts = ((b01[20]<<8)|b01[21]) / 100;
-    const hx = ((b01[26]<<8)|b01[27]) / 100;
-    const soc = ((b01[30]<<16)|(b01[31]<<8)|b01[32]) / 10000;
-    const ahr = ((b01[33]<<16)|(b01[34]<<8)|b01[35]) / 10000;
-    const soh = b01[36];
+    const hx = ((b01[28+o]<<8)|b01[29+o]) / (ze1 ? 102.4 : 100);
+    const soc = ((b01[31+o]<<16)|(b01[32+o]<<8)|b01[33+o]) / 10000;
+    const ahr = ((b01[35+o]<<16)|(b01[36+o]<<8)|b01[37+o]) / 10000;
+    const soh = null;   // not in this reply at a verified position; shown as "--" rather than a wrong number
     const kwh = (volts * ahr * (soc/100)) / 1000;
     const gids = Math.round(kwh / 0.080);
     const kw = (volts * amps) / 1000;
 
     const cells = [];
     for (let i=2; i<194; i+=2) cells.push(((b02[i]<<8)|b02[i+1]) / 1000);
-    const rd = (i) => { let v = b04[i]; return v > 127 ? v - 256 : v; };
+    const rd = (i) => { if (b04[i-2] === 0xFF && b04[i-1] === 0xFF) return null; let v = b04[i]; return v > 127 ? v - 256 : v; };   // FFFF = sensor not fitted
     const temps = b04.length >= 14 ? [rd(4), rd(7), rd(10), rd(13)] : [null,null,null,null];
 
     updateDashboard({ volts, amps, kw, soc, soh, hx, ahr, gids, kwh, cells, temps });
@@ -558,7 +588,7 @@ function updateDashboard(t) {
   document.getElementById("cDelta").textContent = delta + " mV";
   document.getElementById("cDelta").style.color = delta > 30 ? "var(--red)" : "var(--green)";
 
-  document.getElementById("bSoh").textContent = t.soh.toFixed(1) + "%";
+  document.getElementById("bSoh").textContent = t.soh === null ? "--" : t.soh.toFixed(1) + "%";
   document.getElementById("bHx").textContent = t.hx.toFixed(1) + "%";
   document.getElementById("bAhr").textContent = t.ahr.toFixed(1);
   document.getElementById("bGids").textContent = t.gids;
@@ -572,7 +602,7 @@ function updateDashboard(t) {
   drawCellChart(t.cells, minV, maxV, avgV);
 
   if (isRecording) {
-    csvRows.push(`${new Date().toISOString()},${t.soc.toFixed(2)},${t.gids},${t.ahr.toFixed(2)},${t.soh},${t.hx.toFixed(2)},${t.volts.toFixed(2)},${t.amps.toFixed(2)},${t.kw.toFixed(2)},${t.temps.join(",")},${t.cells.map(v=>Math.round(v*1000)).join(",")}`);
+    csvRows.push(`${new Date().toISOString()},${t.soc.toFixed(2)},${t.gids},${t.ahr.toFixed(2)},${t.soh ?? ""},${t.hx.toFixed(2)},${t.volts.toFixed(2)},${t.amps.toFixed(2)},${t.kw.toFixed(2)},${t.temps.join(",")},${t.cells.map(v=>Math.round(v*1000)).join(",")}`);
     document.getElementById("csvInfo").textContent = `${csvRows.length - 1} samples recorded`;
   }
 }
@@ -744,30 +774,28 @@ async function scanAllDtcs() {
   isBusy = true;
   const listEl = document.getElementById("dtcList");
   listEl.textContent = "Scanning VCM, LBC, ABS, BCM...";
-  const ecus = [
-    { name: "VCM (Vehicle Control)", tx: "797", rx: "79A" },
-    { name: "LBC (HV Battery)", tx: "79B", rx: "7BB" },
-    { name: "ABS / Brake", tx: "784", rx: "78C" },
-    { name: "BCM (Body Control)", tx: "745", rx: "765" }
-  ];
-  const found = [];
+  const found = [], answered = [], silent = [];
   try {
     await sendCmd("ATCAF1");
-    for (const e of ecus) {
-      await sendCmd("ATSH " + e.tx);
-      await sendCmd("ATCRA " + e.rx);
-      const b = assembleIsoTp(await sendCmd("19 02 08"), e.rx);
-      if (b.length >= 6 && b[0] === 0x59 && b[1] === 0x02) {
+    for (const e of ECUS) {
+      try {
+        await sendCmd("ATSH " + e.tx);
+        await sendCmd("ATFCSH " + e.tx);   // multi-frame replies need flow control sent to THIS module
+        await sendCmd("ATCRA " + e.rx);
+        const b = assembleIsoTp(await sendCmd("19 02 08"), e.rx);
+        if (b[0] !== 0x59 || b[1] !== 0x02) { silent.push(e.name); continue; }
+        answered.push(e.name);
         for (let i=3; i+3<b.length; i+=4) {
           const p = ["P","C","B","U"][(b[i]>>6)&3];
           const code = `${p}${(b[i]>>4)&3}${(b[i]&15).toString(16)}${(b[i+1]>>4).toString(16)}${(b[i+1]&15).toString(16)}`.toUpperCase();
           found.push({ ecu: e.name, code });
         }
-      }
+      } catch (_) { silent.push(e.name); }
     }
-    listEl.innerHTML = found.length
+    listEl.innerHTML = (found.length
       ? found.map(d => `<div class="dtc-item"><b>${d.code}</b> &mdash; ${d.ecu}</div>`).join("")
-      : "No active DTCs found across VCM, LBC, ABS, or BCM.";
+      : "No stored DTCs reported.")
+      + `<div class="note" id="dtcNote">Answered: ${answered.join(", ") || "none"}.${silent.length ? " No answer: " + silent.join(", ") + "." : ""}</div>`;
   } finally {
     await configureLbcBus();
     isBusy = false;
@@ -780,9 +808,9 @@ async function clearAllDtcs() {
   isBusy = true;
   try {
     await sendCmd("ATCAF1");
-    for (const [tx, rx] of [["797","79A"],["79B","7BB"],["784","78C"],["745","765"]]) {
-      await sendCmd("ATSH " + tx);
-      await sendCmd("ATCRA " + rx);
+    for (const e of ECUS.filter(e => CLEAR_ECUS.includes(e.tx))) {
+      await sendCmd("ATSH " + e.tx);
+      await sendCmd("ATCRA " + e.rx);
       await sendCmd("14 FF FF FF");
     }
     document.getElementById("dtcList").textContent = "All ECU DTCs cleared.";
