@@ -39,6 +39,9 @@
     .dtc-sub { font-size: 11px; color: var(--muted); }
     .dtc-body { font-size: 12px; color: #cbd5e1; line-height: 1.5; padding: 4px 0 2px 14px; }
     .dtc-body p { margin: 6px 0; }
+    .dtc-loc { border: 1px solid #334155; border-left: 3px solid var(--accent); background: #0f172a; border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
+    .dtc-loc ol { margin: 4px 0 4px 18px; padding: 0; }
+    .dtc-loc li { margin: 4px 0; }
     .note { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.4; }
     .stage-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1e293b; color: var(--accent); margin-bottom: 6px; }
     .fallback-box { border: 1px solid #b45309; background: #1c1917; padding: 10px; border-radius: 8px; margin-top: 10px; }
@@ -145,7 +148,7 @@
           <button class="red" id="btnClearDtc" onclick="clearAllDtcs()" disabled>Clear DTCs</button>
         </div>
         <div id="dtcList" style="font-size:13px;color:var(--muted);">No fault codes scanned yet.</div>
-        <div class="note">Tap a code for what it means, common causes and what to do. Names come from the Nissan LEAF service manual code lists (2011&ndash;2015 editions) for 16 control units; explanations are plain-language summaries, not the factory procedure.</div>
+        <div class="note">Tap a code for what it means, common causes and what to do. The two characters after the dash are the sub code: the kind of fault the control unit saw. Names come from the Nissan LEAF service manual code lists (2011&ndash;2015 editions) for 16 control units; explanations are plain-language summaries, not the factory procedure.</div>
         <div class="note">Reading codes is safe. Clearing erases stored fault codes across all four modules (VCM, LBC, ABS, BCM) &mdash; only do this after you've noted what they were.</div>
       </div>
     </div>
@@ -376,12 +379,12 @@ function connectSimulator(simMode = "auto_ok") {
   let unlocked = false;
   let fcHeader = "";
   // 3-byte DTCs per module (P3102 on VCM + LBC until pairing succeeds)
-  let dtcs = { "797": ["310200", "D00000", "0AA200", "31D400", "0A8E00"], "79B": ["33ED00"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
+  let dtcs = { "797": ["310200", "D00087", "0AA61A", "31E700", "319387", "31D413"], "79B": ["33ED00"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
   const simRx = (tx) => (ECUS.find(e => e.tx === tx) || {}).rx;
   const dtcReply = (tx) => {
     const rx = simRx(tx);
     const p = [0x59, 0x02, 0xFF];
-    for (const d of dtcs[tx]) p.push(parseInt(d.slice(0,2),16), parseInt(d.slice(2,4),16), parseInt(d.slice(4,6),16), 0x09);
+    for (const d of dtcs[tx]) p.push(parseInt(d.slice(0,2),16), parseInt(d.slice(2,4),16), parseInt(d.slice(4,6),16), 0x09);   // 3rd byte = sub type
     const hx = p.map(b => b.toString(16).padStart(2,"0").toUpperCase());
     if (p.length <= 7) return `${rx}0${p.length}${hx.join("")}\r\r>`;
     // Like a real ECU: without a flow-control frame addressed to it, only the first frame is sent
@@ -1546,6 +1549,143 @@ const DTC_DETAIL = {
 };
 
 
+
+// ---------------------------------------------------------------------------------------------
+// SUB CODES. The third byte of every stored code is its sub type ("P0AA6-1A"). Nissan uses the
+// standard failure-type list (SAE J2012 / ISO 15031-6), the same terms CONSULT shows.
+// A sub code says WHAT KIND of fault was seen (short, open, missing message...). On most codes it
+// does not name a part; where a location can be worked out, locateFault() below does it.
+// ---------------------------------------------------------------------------------------------
+const SUB_TYPE = {
+  0x00:["No sub type","The control unit gives no further detail for this code."],
+  0x01:["General electrical failure","An electrical fault in the circuit, type not specified."],
+  0x02:["General signal failure","The signal is wrong, type not specified."],
+  0x04:["System internal failure","Fault inside the control unit or system itself."],
+  0x07:["Mechanical failure","A mechanical fault, not an electrical one."],
+  0x08:["Bus signal / message failure","A problem with data on the CAN or LIN network."],
+  0x09:["Component failure","The component itself has failed."],
+  0x11:["Circuit short to ground","A wire or component in this circuit is touching ground (the car body)."],
+  0x12:["Circuit short to battery","A wire in this circuit is touching 12V power."],
+  0x13:["Circuit open","A break in the circuit: unplugged connector, broken wire or failed component."],
+  0x14:["Circuit short to ground or open","Either shorted to ground or broken; the unit cannot tell which."],
+  0x15:["Circuit short to battery or open","Either shorted to 12V or broken; the unit cannot tell which."],
+  0x16:["Circuit voltage below threshold","Voltage in this circuit is lower than allowed."],
+  0x17:["Circuit voltage above threshold","Voltage in this circuit is higher than allowed."],
+  0x18:["Circuit current below threshold","Less current is flowing than expected."],
+  0x19:["Circuit current above threshold","More current is flowing than allowed."],
+  0x1A:["Circuit resistance below threshold","Resistance is lower than allowed. On an isolation code this is the leak itself: the insulation between high voltage and the car body measured too low."],
+  0x1B:["Circuit resistance above threshold","Resistance is higher than allowed: a poor connection or partly broken circuit."],
+  0x1C:["Circuit voltage out of range","Voltage is outside the valid range (either direction)."],
+  0x1D:["Circuit current out of range","Current is outside the valid range."],
+  0x1E:["Circuit resistance out of range","Resistance is outside the valid range."],
+  0x1F:["Circuit intermittent","The fault comes and goes: suspect a loose connector or chafed wire."],
+  0x21:["Signal amplitude below minimum","The signal is too weak."],
+  0x22:["Signal amplitude above maximum","The signal is too strong."],
+  0x23:["Signal stuck low","The signal stays low and does not change."],
+  0x24:["Signal stuck high","The signal stays high and does not change."],
+  0x25:["Signal shape / waveform failure","The signal's shape is wrong."],
+  0x26:["Signal rate of change below threshold","The signal changes too slowly."],
+  0x27:["Signal rate of change above threshold","The signal changes too fast to be real."],
+  0x28:["Signal bias level out of range","The signal's zero point has shifted."],
+  0x29:["Signal invalid","The signal is present but its value is not valid."],
+  0x2F:["Signal erratic","The signal jumps around unpredictably."],
+  0x31:["No signal","No signal at all is arriving."],
+  0x38:["Signal frequency incorrect","The signal's frequency is wrong."],
+  0x41:["General checksum failure","Stored data failed its integrity check."],
+  0x42:["General memory failure","Memory fault inside the control unit."],
+  0x44:["Data memory failure","Fault in the control unit's data memory."],
+  0x45:["Program memory failure","Fault in the control unit's program memory."],
+  0x46:["Calibration / parameter memory failure","Stored calibration values are corrupt or missing."],
+  0x47:["Watchdog / safety processor failure","The control unit's internal safety monitor tripped."],
+  0x48:["Supervision software failure","The control unit's self-monitoring software found a fault."],
+  0x49:["Internal electronic failure","Electronic fault inside the control unit or component."],
+  0x4A:["Incorrect component installed","A part that does not match this car is fitted."],
+  0x4B:["Over temperature","The component got too hot."],
+  0x51:["Not programmed","The unit has no software or data written."],
+  0x52:["Not activated","A function has not been switched on."],
+  0x54:["Missing calibration","A required calibration or learning step has not been done."],
+  0x55:["Not configured","The unit has not been configured for this car."],
+  0x61:["Signal calculation failure","A calculated value failed its check."],
+  0x62:["Signal compare failure","Two signals that should agree do not."],
+  0x63:["Circuit / component protection time-out","A protection limit was held for too long."],
+  0x64:["Signal plausibility failure","The value is not believable compared with other signals."],
+  0x67:["Signal incorrect after event","The signal did not respond correctly after an event."],
+  0x68:["Event information","Records that an event happened; not necessarily a fault."],
+  0x71:["Actuator stuck","The actuator does not move."],
+  0x72:["Actuator stuck open","The actuator is stuck in the open position."],
+  0x73:["Actuator stuck closed","The actuator is stuck in the closed position."],
+  0x77:["Commanded position not reachable","The actuator could not reach the position asked for."],
+  0x78:["Alignment or adjustment incorrect","Needs adjustment or calibration."],
+  0x7A:["Fluid leak or seal failure","A leak was detected."],
+  0x7B:["Low fluid level","Fluid level is low."],
+  0x81:["Invalid serial data received","A message arrived with invalid content."],
+  0x82:["Alive / sequence counter incorrect","Messages from the other unit are arriving out of sequence or have stopped updating."],
+  0x83:["Signal protection calculation incorrect","A message failed its checksum."],
+  0x84:["Signal below allowable range","A received value is lower than allowed."],
+  0x85:["Signal above allowable range","A received value is higher than allowed."],
+  0x86:["Signal invalid","The other unit sent a value flagged as invalid, usually because that unit has a fault of its own."],
+  0x87:["Missing message","Expected messages from another unit did not arrive: that unit was off, unplugged, or the network was down."],
+  0x88:["Bus off","This unit dropped off the network after too many transmission errors."],
+  0x8F:["Erratic","Erratic network data."],
+  0x91:["Parametric","A value is outside its allowed parameters."],
+  0x92:["Performance or incorrect operation","The component works but not within specification."],
+  0x93:["No operation","The component does not operate at all."],
+  0x94:["Unexpected operation","The component operated when it should not have."],
+  0x96:["Component internal failure","Fault inside the component itself."],
+  0x97:["Operation obstructed or blocked","The component or system was prevented from operating, often by a fault elsewhere."],
+  0x98:["Over temperature","The component or system got too hot."],
+  0x9A:["Operating conditions","The fault was set because operating conditions were outside limits."]
+};
+const hex2 = (n) => n.toString(16).padStart(2, "0").toUpperCase();
+function describeSub(sub) {
+  const r = SUB_TYPE[sub];
+  return r ? { name: r[0], text: r[1] } : { name: "Sub type " + hex2(sub), text: "This sub type is not in the standard list on this page." };
+}
+
+// Works out where a fault most likely is from the other codes stored alongside it.
+// Returns { hints: [strings], steps: [strings] } or null when there is nothing to add.
+function locateFault(d, all) {
+  const has = (tx, test) => all.filter(f => f.tx === tx && test(f.code)).map(f => f.code);
+  const num = (c) => parseInt(c.slice(1), 16);
+  if (d.tx === "797" && d.code === "P0AA6") {
+    const hints = [];
+    const ac = has("797", c => c === "P3117"), acUnit = has("744", c => /^B27(7|B|C)/.test(c));
+    const chg = has("797", c => c === "P3141"), chgUnit = has("792", c => /^B2/.test(c));
+    const iso = has("79B", c => ["P33DF","P33E0","P33E1"].includes(c));
+    const cell = has("79B", c => ["P33ED","P33E6","P33D4","P3061"].includes(c) || (num(c) >= 0x3302 && num(c) <= 0x33A4));
+    const conn = has("797", c => c === "P31E1" || c === "P31E0" || c === "P0A0B");
+    const inv = has("784", c => ["P0A78","P3240","P3241","P3244","P0C79"].includes(c));
+    if (ac.length || acUnit.length) hints.push(`<b>A/C system</b> (electric compressor or PTC cabin heater): ${[...ac, ...acUnit].join(", ")} is also stored, and that is the car's own code for an insulation loss in the A/C system.`);
+    if (chg.length || chgUnit.length) hints.push(`<b>Charger / charge port</b> (PDM): ${[...chg, ...chgUnit].join(", ")} is also stored. P3141 is the car's code for insulation loss seen while charging.`);
+    if (cell.length) hints.push(`<b>Inside the battery pack</b>: the battery controller has also stored ${cell.join(", ")}, which points at a module or cell problem in the pack.`);
+    if (iso.length) hints.push(`<b>The isolation sensor itself</b> (in the battery controller): ${iso.join(", ")} is also stored. That code means the sensing circuit is faulty, so the leak reading may not be real.`);
+    if (conn.length) hints.push(`<b>An HV connector or the service plug</b>: ${conn.join(", ")} is also stored, which is the car's code for an HV connection that is not seated.`);
+    if (inv.length) hints.push(`<b>Inverter / motor side</b>: the inverter has also stored ${inv.join(", ")}.`);
+    if (!hints.length) hints.push("No other stored code names a part. The car's isolation sensor measures the whole high-voltage system as one circuit, so P0AA6 alone cannot say which part is leaking. On 2018 and later Leafs, owner reports of this code frequently end at a battery module, and Nissan has a bulletin (NTB23-024) for that case on 2019+ cars, but it has to be confirmed by test.");
+    const steps = [
+      "Switch climate control fully OFF (A/C and heat), clear the code, then power on. If it only comes back when the A/C or heater is switched on, the leak is in the compressor or PTC heater.",
+      "If it only appears during or right after charging, suspect the charger (PDM) or charge port.",
+      "If it comes back at once with climate off and not charging, the leak is in the battery pack, the inverter/motor, or the HV cables between them.",
+      "Telling those apart needs an insulation (megohm) test of each part with the service plug removed. That is the dealer's method and is high-voltage work: do not do it without EV training and rated safety gear."
+    ];
+    return { title: "Where is the leak?", hints, steps };
+  }
+  // Codes that only relay another unit's fault: point at what that unit stored.
+  const relay = { "797": { P317E:"79B", P3180:"79B", P3182:"79B", P3193:"79B", P319E:"79B", P31A9:"79B", P3179:"784", P317A:"784", P317B:"784", P3191:"784", P319C:"784", P31A7:"784",
+                           P3194:"740", P319F:"740", P31AA:"740", P3195:"70E", P31A0:"70E", P31AB:"70E", P3196:"792", P31A1:"792", P31AE:"792", P316C:"792", P316D:"792", P316E:"792", P3170:"792", P3171:"792", P3172:"792", P3173:"792",
+                           P31AF:"744", P31B3:"744", P3117:"744", P31B0:"747", P31B4:"747", P31B2:"743", P31B5:"743", P31B6:"74D", P31B7:"752", P31B8:"746", P31BA:"745", P315E:"740" },
+                  "740": { C118A:"70E", U110D:"70E", C118C:"797" }, "70E": { C1A6E:"797", C1A6F:"797", C1A70:"740", U1510:"740" } };
+  const src = (relay[d.tx] || {})[d.code];
+  if (src) {
+    const unit = ECUS.find(e => e.tx === src);
+    const theirs = all.filter(f => f.tx === src && !/^U10(00|10)$/.test(f.code)).map(f => f.code + "-" + hex2(f.sub));
+    return { title: "Where to look", hints: [theirs.length
+      ? `This code only passes on a fault reported by <b>${unit.name}</b>, which has stored: ${theirs.join(", ")}. Start with those.`
+      : `This code only passes on a fault reported by <b>${unit.name}</b>, but that unit has no fault code of its own stored (or did not answer the scan). That usually means the unit was off or unreachable when the code set, not that it is faulty.`], steps: [] };
+  }
+  return null;
+}
+
 function describeDtc(tx, code) {
   const table = DTC_TABLES[tx] || {};
   const row = table[code] || DTC_COMMON[code];
@@ -1562,13 +1702,16 @@ function describeDtc(tx, code) {
 }
 
 // --- 4. DTC SCAN & CLEAR ---
-function renderDtc(d) {
+function renderDtc(d, all = []) {
   const i = describeDtc(d.tx, d.code);
+  const sub = describeSub(d.sub || 0);
+  const loc = locateFault(d, all);
+  const locHtml = loc ? `<div class="dtc-loc"><b>${loc.title}</b>${loc.hints.map(h => `<p>${h}</p>`).join("")}${loc.steps.length ? "<p><b>How to narrow it down:</b></p><ol>" + loc.steps.map(x => `<li>${x}</li>`).join("") + "</ol>" : ""}</div>` : "";
   // Status byte (ISO 14229): bit0 = failing right now, bit2 = pending, bit3 = confirmed/stored
   const state = (d.st & 0x01) ? ["Active now", "var(--red)"] : ((d.st & 0x08) ? ["Stored (not failing now)", "var(--amber)"] : ((d.st & 0x04) ? ["Pending", "var(--amber)"] : ["Stored", "var(--muted)"]));
-  return `<details class="dtc-item"><summary><b>${d.code}</b> &mdash; ${i.known ? i.name : "<i>" + i.name + "</i>"}<br/>
+  return `<details class="dtc-item"><summary><b>${d.code}-${hex2(d.sub || 0)}</b> &mdash; ${i.known ? i.name : "<i>" + i.name + "</i>"}<br/>
     <span class="dtc-sub">${d.ecu} &middot; <span style="color:${state[1]}">${state[0]}</span>${i.lamp ? " &middot; EV warning light" : ""}</span></summary>
-    <div class="dtc-body">${i.when ? `<p><b>When the car sets it.</b> ${i.when}</p>` : ""}<p><b>What it means.</b> ${i.means}</p><p><b>Common causes.</b> ${i.causes}</p>${i.parts ? `<p><b>Parts the manual lists to check.</b> ${i.parts}.</p>` : ""}<p><b>What to do.</b> ${i.todo}</p></div></details>`;
+    <div class="dtc-body">${d.sub ? `<p><b>Sub code ${hex2(d.sub)}: ${sub.name}.</b> ${sub.text}</p>` : ""}${locHtml}${i.when ? `<p><b>When the car sets it.</b> ${i.when}</p>` : ""}<p><b>What it means.</b> ${i.means}</p><p><b>Common causes.</b> ${i.causes}</p>${i.parts ? `<p><b>Parts the manual lists to check.</b> ${i.parts}.</p>` : ""}<p><b>What to do.</b> ${i.todo}</p></div></details>`;
 }
 
 async function scanAllDtcs() {
@@ -1590,12 +1733,12 @@ async function scanAllDtcs() {
         for (let i=3; i+3<b.length; i+=4) {
           const p = ["P","C","B","U"][(b[i]>>6)&3];
           const code = `${p}${(b[i]>>4)&3}${(b[i]&15).toString(16)}${(b[i+1]>>4).toString(16)}${(b[i+1]&15).toString(16)}`.toUpperCase();
-          if (!found.some(f => f.tx === e.tx && f.code === code)) found.push({ ecu: e.name, tx: e.tx, code, st: b[i+3] });
+          if (!found.some(f => f.tx === e.tx && f.code === code && f.sub === b[i+2])) found.push({ ecu: e.name, tx: e.tx, code, sub: b[i+2], st: b[i+3] });
         }
       } catch (_) { silent.push(e.name); }
     }
     listEl.innerHTML = (found.length
-      ? found.map(renderDtc).join("")
+      ? found.map(d => renderDtc(d, found)).join("")
       : "No stored DTCs reported.")
       + `<div class="note" id="dtcNote">Answered: ${answered.join(", ") || "none"}.${silent.length ? " No answer: " + silent.join(", ") + "." : ""}</div>`;
   } finally {
