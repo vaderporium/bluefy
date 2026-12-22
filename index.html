@@ -72,10 +72,11 @@
         <div class="tile"><div class="lbl">Energy</div><div class="val" id="bKwh">--</div></div>
         <div class="tile"><div class="lbl">Est Range</div><div class="val" id="bRange" style="color:var(--green)">--</div></div>
       </div>
-      <div class="grid-3">
+      <div class="grid-4">
         <div class="tile"><div class="lbl">Pack V</div><div class="val" id="bVolts">--</div></div>
         <div class="tile"><div class="lbl">Current</div><div class="val" id="bAmps" style="color:var(--amber)">--</div></div>
         <div class="tile"><div class="lbl">Power</div><div class="val" id="bKw">--</div></div>
+        <div class="tile"><div class="lbl">12V Batt</div><div class="val" id="b12v" style="color:var(--accent)">--</div></div>
       </div>
       <div class="card">
         <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Pack Thermistors (&deg;C)</div>
@@ -184,7 +185,7 @@ let cmdResolve = null;
 let pollTimer = null;
 let isBusy = false;
 let isRecording = false;
-let csvRows = ["Date/Time,SOC,GIDs,AHr,SOH,Hx,PackVolts,PackAmps,PowerKW,T1,T2,T3,T4," + Array.from({length:96}, (_,i)=>`CP${i+1}`).join(",")];
+let csvRows = ["Date/Time,SOC,GIDs,AHr,SOH,Hx,PackVolts,PackAmps,PowerKW,T1,T2,T3,T4," + Array.from({length:96}, (_,i)=>`CP${i+1}`).join(",") + ",Aux12V"];
 
 const UDS_TEMPLATES = {
   ze0: `# Stage 2 Manual UDS Script — ZE0 / AZE0 (2011-2017)
@@ -403,6 +404,7 @@ function connectSimulator(simMode = "auto_ok") {
       await new Promise(r => setTimeout(r, 35));
       if (cmd === "ATZ") { sessionExtended = false; unlocked = false; fcHeader = ""; return onIncomingText("ELM327 v1.5\r\r>"); }
       if (cmd.startsWith("ATSH")) { activeHeader = cmd.slice(4); return onIncomingText("OK\r\r>"); }
+      if (cmd === "ATRV") return onIncomingText(`${(14.1 + Math.random()*0.2).toFixed(1)}V\r\r>`);
       if (cmd.startsWith("ATFCSH")) { fcHeader = cmd.slice(6); return onIncomingText("OK\r\r>"); }
       if (cmd.startsWith("AT")) return onIncomingText("OK\r\r>");
 
@@ -548,6 +550,16 @@ async function pollTelemetry() {
   if (isBusy || !transport) return;
   isBusy = true;
   try {
+    // 12V battery: measured by the adapter at the OBD port (ELM327 "ATRV", replies e.g. "12.4V")
+    let aux12 = null;
+    try {
+      const m = (await sendCmd("ATRV")).join(" ").match(/(\d+(?:\.\d+)?)\s*V/i);
+      if (m) aux12 = parseFloat(m[1]);
+    } catch (_) {}
+    const el12 = document.getElementById("b12v");
+    el12.textContent = aux12 === null ? "--" : aux12.toFixed(1) + " V";
+    el12.style.color = aux12 !== null && aux12 < 11.8 ? "var(--red)" : "var(--accent)";
+
     const b01 = assembleIsoTp(await sendCmd(udsReq("2101")), "7BB");
     const b02 = assembleIsoTp(await sendCmd(udsReq("2102")), "7BB");
     const b04 = assembleIsoTp(await sendCmd(udsReq("2104")), "7BB");
@@ -572,7 +584,7 @@ async function pollTelemetry() {
     const rd = (i) => { if (b04[i-2] === 0xFF && b04[i-1] === 0xFF) return null; let v = b04[i]; return v > 127 ? v - 256 : v; };   // FFFF = sensor not fitted
     const temps = b04.length >= 14 ? [rd(4), rd(7), rd(10), rd(13)] : [null,null,null,null];
 
-    updateDashboard({ volts, amps, kw, soc, soh, hx, ahr, gids, kwh, cells, temps });
+    updateDashboard({ volts, amps, kw, soc, soh, hx, ahr, gids, kwh, cells, temps, aux12 });
   } catch (_) {} finally { isBusy = false; }
 }
 
@@ -602,7 +614,7 @@ function updateDashboard(t) {
   drawCellChart(t.cells, minV, maxV, avgV);
 
   if (isRecording) {
-    csvRows.push(`${new Date().toISOString()},${t.soc.toFixed(2)},${t.gids},${t.ahr.toFixed(2)},${t.soh ?? ""},${t.hx.toFixed(2)},${t.volts.toFixed(2)},${t.amps.toFixed(2)},${t.kw.toFixed(2)},${t.temps.join(",")},${t.cells.map(v=>Math.round(v*1000)).join(",")}`);
+    csvRows.push(`${new Date().toISOString()},${t.soc.toFixed(2)},${t.gids},${t.ahr.toFixed(2)},${t.soh ?? ""},${t.hx.toFixed(2)},${t.volts.toFixed(2)},${t.amps.toFixed(2)},${t.kw.toFixed(2)},${t.temps.join(",")},${t.cells.map(v=>Math.round(v*1000)).join(",")},${t.aux12 ?? ""}`);
     document.getElementById("csvInfo").textContent = `${csvRows.length - 1} samples recorded`;
   }
 }
