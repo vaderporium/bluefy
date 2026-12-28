@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r16</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r17</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -506,7 +506,7 @@ function udsReq(payloadHex) {
 }
 
 async function configureLbcBus() {
-  for (const c of ["ATZ","ATE0","ATL0","ATS0","ATH1","ATSP6","ATCAF0","ATSH 79B","ATCRA 7BB","ATFCSH 79B","ATFCSD 30 00 00","ATFCSM 1"]) {
+  for (const c of ["ATZ","ATE0","ATL0","ATS0","ATH1","ATSP6","ATAT1","ATST64","ATCAF0","ATSH 79B","ATCRA 7BB","ATFCSH 79B","ATFCSD 30 00 00","ATFCSM 1"]) {
     await sendCmd(c);
   }
 }
@@ -715,9 +715,9 @@ async function readBatteryId() {
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     await sendCmd("ATCAF0");
-    const r84 = await sendCmd(udsReq("2184"));           // battery SERIAL number (what LeafSpy shows as the ID)
+    const r84 = await sendCmd(udsReq("2184"), 6000);     // battery SERIAL number (what LeafSpy shows as the ID)
     const serial = decodeFrom(assembleIsoTp(r84, "7BB"), 0x84);
-    const r83 = await sendCmd(udsReq("2183"));           // version / capacity descriptor (reference only)
+    const r83 = await sendCmd(udsReq("2183"), 6000);     // version / capacity descriptor (reference only)
     const descr = decodeFrom(assembleIsoTp(r83, "7BB"), 0x83);
     const raw = document.getElementById("idRaw");
     raw.classList.remove("hidden");
@@ -750,27 +750,32 @@ function _hb(b){return (b&0xFF).toString(16).padStart(2,"0").toUpperCase();}
 // Assumes ATSH/ATCRA for the target are already set. Switches the adapter to CAF0 (we supply PCI).
 async function isoTpManualWrite(payloadBytes, add) {
   const len = payloadBytes.length;
-  await sendCmd("ATCAF0");   // no auto formatting - we provide the PCI byte
-  await sendCmd("ATAT0");    // fixed timing (no adaptive guesswork)
-  await sendCmd("ATST1E");   // ~120 ms per-frame wait: fast enough to stay under the car's inter-frame timeout
-  if (len <= 7) {
-    const sf = _hb(len) + payloadBytes.map(_hb).join("");
-    return await sendCmd(sf, 4000);
+  try {
+    await sendCmd("ATCAF0");   // no auto formatting - we provide the PCI byte
+    await sendCmd("ATAT0");    // fixed timing (no adaptive guesswork) - restored in finally
+    await sendCmd("ATST1E");   // ~120 ms per-frame wait: fast enough to stay under the car's inter-frame timeout
+    if (len <= 7) {
+      const sf = _hb(len) + payloadBytes.map(_hb).join("");
+      return await sendCmd(sf, 4000);
+    }
+    const ff = _hb(0x10 | (len >> 8)) + _hb(len & 0xFF) + payloadBytes.slice(0, 6).map(_hb).join("");
+    add("   FF  -> " + ff.replace(/(..)/g, "$1 ").trim());
+    const fc = await sendCmd(ff, 3000);
+    add("   FC  <- " + (fc.join(" ") || "(no flow-control reply)"));
+    let seq = 1, off = 6, last = [];
+    while (off < len) {
+      const chunk = payloadBytes.slice(off, off + 7);
+      const cf = _hb(0x20 | (seq & 0x0F)) + chunk.map(_hb).join("");
+      const isLast = (off + 7) >= len;
+      add("   CF" + seq + " -> " + cf.replace(/(..)/g, "$1 ").trim());
+      last = await sendCmd(cf, isLast ? 4000 : 1500);
+      off += 7; seq = (seq + 1) & 0x0F;
+    }
+    return last;
+  } finally {
+    // Restore normal timing so the next read/scan doesn't inherit the fast fixed timeout
+    try { await sendCmd("ATAT1"); await sendCmd("ATST64"); } catch (_) {}
   }
-  const ff = _hb(0x10 | (len >> 8)) + _hb(len & 0xFF) + payloadBytes.slice(0, 6).map(_hb).join("");
-  add("   FF  -> " + ff.replace(/(..)/g, "$1 ").trim());
-  const fc = await sendCmd(ff, 3000);
-  add("   FC  <- " + (fc.join(" ") || "(no flow-control reply)"));
-  let seq = 1, off = 6, last = [];
-  while (off < len) {
-    const chunk = payloadBytes.slice(off, off + 7);
-    const cf = _hb(0x20 | (seq & 0x0F)) + chunk.map(_hb).join("");
-    const isLast = (off + 7) >= len;
-    add("   CF" + seq + " -> " + cf.replace(/(..)/g, "$1 ").trim());
-    last = await sendCmd(cf, isLast ? 4000 : 1500);
-    off += 7; seq = (seq + 1) & 0x0F;
-  }
-  return last;
 }
 
 async function writePairing() {
