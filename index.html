@@ -51,6 +51,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r13</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -117,7 +118,7 @@
         <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
 
         <div class="row" style="margin-bottom:8px;">
-          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" oninput="syncIdIntoScript()" placeholder="Battery ID, e.g. BC110298" />
+          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" oninput="syncIdIntoScript()" placeholder="Battery ID / serial, e.g. 230SM1153D001061" />
           <button class="green" id="btnWriteId" onclick="writePairing()" disabled>Write ID &amp; Clear P3102</button>
         </div>
         <div class="note" style="margin-top:0;">Enter the ID exactly as shown on the pack / in LeafSpy's ECU Versions screen. A wrong ID just fails to clear P3102 &mdash; it cannot lock the car (no security step is involved).</div>
@@ -246,7 +247,7 @@ function syncIdIntoScript() {
   if (!ta) return;
   const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
   if (!ta.value.trim()) ta.value = UDS_TEMPLATES[document.getElementById("genSelect").value] || UDS_TEMPLATES.ze0;
-  if (!/^[A-Z0-9]{6,12}$/.test(id)) return;
+  if (!/^[A-Z0-9]{6,24}$/.test(id)) return;
   ta.value = ta.value.replace(/^3B 1F .*$/m, "3B 1F " + idToHex(id));
 }
 function loadUdsTemplate(gen) {
@@ -743,8 +744,8 @@ async function readBatteryId() {
 async function writePairing() {
   if (!transport) return;
   const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
-  if (!/^[A-Z0-9]{6,12}$/.test(id)) {
-    alert("Enter the battery ID first (letters and digits, e.g. BC110298).");
+  if (!/^[A-Z0-9]{6,24}$/.test(id)) {
+    alert("Enter the battery ID / serial first (letters and digits, e.g. 230SM1153D001061).");
     return;
   }
   const idHex = Array.from(id).map(c => c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()).join(" ");
