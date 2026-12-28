@@ -653,7 +653,8 @@ function decodeAscii(hex) {
 }
 
 async function readBatteryId() {
-  if (isBusy || !transport) return;
+  if (!transport) return;
+  if (isBusy) { alert("Still finishing the last step - wait a second and tap again."); return; }
   isBusy = true;
   const add = appendPairLog;
   document.getElementById("pairLog").textContent = "[READ ID] Reading new battery ID from the pack (79B -> 21 83)...";
@@ -684,7 +685,8 @@ async function readBatteryId() {
 }
 
 async function writePairing() {
-  if (isBusy || !transport) return;
+  if (!transport) return;
+  if (isBusy) { alert("Still finishing the last step - wait a second and tap Write again."); return; }
   const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
   if (!/^[A-Z0-9]{6,12}$/.test(id)) {
     alert("Enter the battery ID first (letters and digits, e.g. BC110298).");
