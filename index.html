@@ -100,10 +100,10 @@
     <!-- TAB 3: DTCs & 2-STAGE P3102 BATTERY PAIRING -->
     <div id="tab-service" class="hidden">
       <div class="card">
-        <div class="stage-pill">2-STAGE P3102 PAIRING PIPELINE</div>
+        <div class="stage-pill">P3102 BATTERY PAIRING</div>
         <div style="font-size:14px;font-weight:700;margin-bottom:6px;">HV Battery Replacement Pairing (P3102)</div>
         <div class="note" style="margin-top:0;margin-bottom:10px;">
-          Pairing a replacement HV battery clears <code>P3102</code>. This tool reads the battery ID, opens the VCM session and fetches the security <b>seed</b> &mdash; then it waits. It never guesses the key: you compute the key for that exact seed in the community tool (Dala's <code>BatteryPairingTool.xlsm</code>), enter it, and tap <b>Unlock &amp; Pair</b>. A wrong key can lock the VCM, so the tool stops after a single rejected key.
+          Swapping the HV pack sets <code>P3102</code> (invalid battery). Pairing writes the new pack's <b>battery ID</b> into the VCM, which clears it. There is no seed or key &mdash; it is a single write to the VCM. Read the ID from the new pack, check it, then tap <b>Write ID &amp; Clear P3102</b>. Method is from Dala's open-source <code>BatteryPairingTool</code> (GPL-3.0), confirmed on ZE0/AZE0 direct swaps. For a capacity change (e.g. 40&rarr;62&nbsp;kWh) you still need your CAN bridge for charging and the gauge &mdash; pairing only clears the fault.
         </div>
 
         <div class="row" style="margin-bottom:8px;">
@@ -111,25 +111,16 @@
             <option value="ze0">ZE0 / AZE0 (2011&ndash;2017)</option>
             <option value="ze1">ZE1 (2018+ 40/62kWh)</option>
           </select>
-          <button class="amber" id="btnStartPair" onclick="startPairing()" disabled>Start Pairing (read ID + seed)</button>
+          <button id="btnReadId" onclick="readBatteryId()" disabled>Read battery ID</button>
         </div>
 
-        <div id="capturedSeedBanner" class="fallback-box hidden">
-          <div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:4px;">
-            Captured VCM seed: <span id="capturedSeedHex" style="font-family:monospace;color:#fff;">--</span>
-          </div>
-          <div style="font-size:11px;color:#e7e5e4;">
-            Session is held open (keep-alive running). Compute the key for this seed in Dala's <code>BatteryPairingTool.xlsm</code>, enter it below within a few minutes, and tap <b>Unlock &amp; Pair</b>.
-          </div>
-        </div>
+        <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
 
-        <div id="keyEntryBox" class="hidden" style="margin-top:8px;">
-          <div class="row">
-            <input id="keyInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="4-byte key, e.g. 1A 2B 3C 4D" />
-            <button class="green" onclick="unlockAndPair()">Unlock &amp; Pair</button>
-            <button class="outline" onclick="cancelPairing(false)">Cancel</button>
-          </div>
+        <div class="row" style="margin-bottom:8px;">
+          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="Battery ID, e.g. BC110298" />
+          <button class="green" id="btnWriteId" onclick="writePairing()" disabled>Write ID &amp; Clear P3102</button>
         </div>
+        <div class="note" style="margin-top:0;">Enter the ID exactly as shown on the pack / in LeafSpy's ECU Versions screen. A wrong ID just fails to clear P3102 &mdash; it cannot lock the car (no security step is involved).</div>
 
         <details id="advancedBox" style="margin-top:8px;">
           <summary style="font-size:12px;color:var(--muted);cursor:pointer;">Advanced: raw UDS script</summary>
@@ -148,7 +139,7 @@
           </div>
         </details>
 
-        <div class="log-box" id="pairLog">Ready. Put the car in ON mode (not READY), connect the adapter (or the simulator), pick the generation, then tap Start Pairing.</div>
+        <div class="log-box" id="pairLog">Ready. Put the car in ON mode (not READY), connect the adapter (or the simulator), read the battery ID, then tap Write ID.</div>
         <div class="row" style="margin-top:8px;">
           <button class="outline" onclick="downloadPairLog()">Save log to phone</button>
         </div>
@@ -172,11 +163,11 @@
         <div class="row" style="margin-bottom:8px;">
           <button onclick="connectBleElm()">Scan &amp; Connect BLE ELM327</button>
           <button class="green" onclick="connectSimulator('auto_ok')">Simulate (pairing)</button>
-          <button class="amber" onclick="connectSimulator('stage1_reject')">Simulate (key reject)</button>
+          <button class="amber" onclick="connectSimulator('stage1_reject')">Simulate (write reject)</button>
           <button class="outline" id="btnDisc" onclick="disconnectTransport()" disabled>Disconnect</button>
         </div>
         <p class="note">
-          On iPhone, open this page inside <b>Bluefy &ndash; Web BLE Browser</b> so iOS allows Web Bluetooth access to your BLE ELM327 dongle. Use <b>Simulate (pairing)</b> to walk through the seed-and-key flow indoors (enter any 8 hex characters as the key), or <b>Simulate (key reject)</b> to see the <code>7F 27 35</code> rejection path.
+          On iPhone, open this page inside <b>Bluefy &ndash; Web BLE Browser</b> so iOS allows Web Bluetooth access to your BLE ELM327 dongle. Use <b>Simulate (pairing)</b> to walk through reading the battery ID and writing it indoors, or <b>Simulate (write reject)</b> to see the rejection path.
         </p>
       </div>
 
@@ -214,48 +205,38 @@ let isRecording = false;
 let csvRows = ["Date/Time,SOC,GIDs,AHr,SOH,Hx,PackVolts,PackAmps,PowerKW,T1,T2,T3,T4," + Array.from({length:96}, (_,i)=>`CP${i+1}`).join(",") + ",Aux12V"];
 
 const UDS_TEMPLATES = {
-  ze0: `# Stage 2 Manual UDS Script — ZE0 / AZE0 (2011-2017)
-ATCAF1
+  ze0: `# Manual P3102 pairing - writes battery ID to the VCM (ZE0 / AZE0)
+# Replace the 8 ID bytes below with your pack's battery ID as ASCII hex.
+# Example ID "BC110298" = 42 43 31 31 30 32 39 38
 ATSH 797
 ATCRA 79A
+ATCAF1
 ATFCSH 797
 ATFCSD 30 00 00
 ATFCSM 1
-10 03
-27 01
-# Replace XX XX XX XX with your verified 4-byte key for the captured seed:
-27 02 XX XX XX XX
-31 01 02 00
+3B 1F 42 43 31 31 30 32 39 38
 14 FF FF FF
 ATSH 79B
 ATCRA 7BB
 14 FF FF FF`,
 
-  ze1: `# Stage 2 Manual UDS Script — ZE1 (2018+ 40/62 kWh)
-ATCAF1
+  ze1: `# Manual P3102 pairing - writes battery ID to the VCM (ZE1, UNVERIFIED)
+# Same write as ZE0/AZE0; not independently confirmed on ZE1. Replace the 8 ID bytes.
 ATSH 797
 ATCRA 79A
+ATCAF1
 ATFCSH 797
 ATFCSD 30 00 00
 ATFCSM 1
-10 03
-27 11
-# Replace XX XX XX XX with your verified 4-byte ZE1 key for the captured seed:
-27 12 XX XX XX XX
-31 01 02 00
+3B 1F 42 43 31 31 30 32 39 38
 14 FF FF FF
 ATSH 79B
 ATCRA 7BB
 14 FF FF FF`
 };
 
-function loadUdsTemplate(gen, capturedSeedHex = "", lbcIdHex = "") {
-  let tpl = UDS_TEMPLATES[gen] || UDS_TEMPLATES.ze0;
-  if (capturedSeedHex) {
-    tpl = `# Captured VCM Seed: ${capturedSeedHex}${lbcIdHex ? " | LBC ID: " + lbcIdHex : ""}
-` + tpl;
-  }
-  document.getElementById("udsScriptInput").value = tpl;
+function loadUdsTemplate(gen) {
+  document.getElementById("udsScriptInput").value = UDS_TEMPLATES[gen] || UDS_TEMPLATES.ze0;
 }
 
 function toggleManualFallback(show) {
@@ -276,7 +257,7 @@ function switchTab(name, btn) {
 function setConnectedUi(connected, label) {
   document.getElementById("connStatus").textContent = "Status: " + label;
   document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
-  ["btnStartPair","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+  ["btnReadId","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !connected;
   });
@@ -369,8 +350,6 @@ async function connectBleElm() {
 // --- 2. INDOOR SIMULATOR TRANSPORT (SUPPORTS STAGE 1 PASS & STAGE 2 FALLBACK) ---
 function connectSimulator(simMode = "auto_ok") {
   let activeHeader = "79B";
-  let sessionExtended = false;
-  let unlocked = false;
   let fcHeader = "";
   // 3-byte DTCs per module (P3102 on VCM + LBC until pairing succeeds)
   let dtcs = { "797": ["310200", "D00087", "0AA61A", "31E700", "319387", "31D413"], "79B": ["33ED00"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
@@ -385,7 +364,6 @@ function connectSimulator(simMode = "auto_ok") {
     if (fcHeader !== tx) return `${rx}10${p.length.toString(16).padStart(2,"0").toUpperCase()}${hx.slice(0,6).join("")}\r\r>`;
     return encodeIsoTp(rx, p);
   };
-  const simSeed = [0xA1, 0xB2, 0xC3, 0xD4];
 
   const encodeIsoTp = (rx, bytes) => {
     let out = `${rx}10${bytes.length.toString(16).padStart(2,"0").toUpperCase()}`;
@@ -407,7 +385,7 @@ function connectSimulator(simMode = "auto_ok") {
     write: async (raw) => {
       const cmd = raw.trim().toUpperCase().replace(/\s+/g, "");
       await new Promise(r => setTimeout(r, 35));
-      if (cmd === "ATZ") { sessionExtended = false; unlocked = false; fcHeader = ""; return onIncomingText("ELM327 v1.5\r\r>"); }
+      if (cmd === "ATZ") { fcHeader = ""; return onIncomingText("ELM327 v1.5\r\r>"); }
       if (cmd.startsWith("ATSH")) { activeHeader = cmd.slice(4); return onIncomingText("OK\r\r>"); }
       if (cmd === "ATRV") return onIncomingText(`${(14.1 + Math.random()*0.2).toFixed(1)}V\r\r>`);
       if (cmd.startsWith("ATFCSH")) { fcHeader = cmd.slice(6); return onIncomingText("OK\r\r>"); }
@@ -445,34 +423,23 @@ function connectSimulator(simMode = "auto_ok") {
           return onIncomingText(encodeIsoTp("7BB", p));
         }
         if (svc === "2183") {
-          return onIncomingText("7BB101461834C454146\r7BB2132303236424154\r7BB22303031FFFFFFFF\r\r>");
+          const idp = [0x61, 0x83];
+          for (const ch of "BC110298") idp.push(ch.charCodeAt(0));
+          return onIncomingText(encodeIsoTp("7BB", idp));
         }
       }
 
       if (activeHeader === "797") {
-        if (svc === "1003") { sessionExtended = true; return onIncomingText("79A065003003201F4\r\r>"); }
         if (svc === "3E00") return onIncomingText("79A027E00\r\r>");
-        if (svc === "2701" || svc === "2711") {
-          if (!sessionExtended) return onIncomingText("79A037F277F\r\r>");
-          const seedStr = simSeed.map(b => b.toString(16).padStart(2,"0").toUpperCase()).join("");
-          return onIncomingText(`79A06${svc==="2701"?"6701":"6711"}${seedStr}\r\r>`);
-        }
-        if (svc.startsWith("2702") || svc.startsWith("2712")) {
-          if (!sessionExtended) return onIncomingText("79A037F277F\r\r>");
-          const submittedKey = svc.slice(4);
-          // reject-test mode always returns 7F 27 35 so the rejection path can be exercised indoors
-          if (simMode === "stage1_reject") return onIncomingText("79A037F2735\r\r>");
-          if (submittedKey.length === 8 && !submittedKey.includes("X")) {
-            unlocked = true;
-            return onIncomingText(`79A02${svc.startsWith("2702")?"6702":"6712"}\r\r>`);
+        if (svc.startsWith("3B1F")) {
+          // reject-test mode: refuse the write so the failure path can be tried indoors
+          if (simMode === "stage1_reject") return onIncomingText("79A037F3B31\r\r>");
+          const idBytes = svc.slice(4);
+          if (idBytes.length >= 12) {   // at least 6 ASCII chars written
+            dtcs["797"] = dtcs["797"].filter(d => !d.startsWith("3102"));
+            return onIncomingText("79A027B1F\r\r>");
           }
-          return onIncomingText("79A037F2735\r\r>");
-        }
-        if (svc.startsWith("3101")) {
-          if (!unlocked) return onIncomingText("79A037F3133\r\r>");
-          dtcs["797"] = [];
-          dtcs["79B"] = [];
-          return onIncomingText("79A0471010200\r\r>");
+          return onIncomingText("79A037F3B31\r\r>");
         }
       }
 
@@ -483,7 +450,7 @@ function connectSimulator(simMode = "auto_ok") {
       onIncomingText("NO DATA\r\r>");
     }
   };
-  const label = simMode === "stage1_reject" ? "Simulator (key-reject test)" : "Simulator (pairing)";
+  const label = simMode === "stage1_reject" ? "Simulator (write-reject test)" : "Simulator (pairing)";
   initElm327(label);
 }
 
@@ -529,7 +496,6 @@ async function initElm327(label) {
 }
 
 function disconnectTransport() {
-  cancelPairing(false);
   clearInterval(pollTimer);
   if (transport) transport.close();
   transport = null;
@@ -552,7 +518,7 @@ function assembleIsoTp(lines, rx) {
 }
 
 async function pollTelemetry() {
-  if (isBusy || pairState || !transport) return;
+  if (isBusy || !transport) return;
   isBusy = true;
   try {
     // 12V battery: measured by the adapter at the OBD port (ELM327 "ATRV", replies e.g. "12.4V")
@@ -648,9 +614,10 @@ function drawCellChart(cells, minV, maxV, avgV) {
   });
 }
 
-// --- 3. P3102 BATTERY PAIRING ---
-// pairState holds an open, kept-alive VCM session between fetching the seed and submitting the key.
-let pairState = null;
+// --- 3. P3102 BATTERY PAIRING (write battery ID to VCM; no seed-key) ---
+// Method ported from Dala's open-source BatteryPairingTool (GPL-3.0), credit Сергей Иванов:
+// pairing is WriteDataByLocalIdentifier 3B 1F <8 ASCII bytes of the battery ID> to the VCM (0x797).
+// Confirmed on ZE0/AZE0 direct swaps. A capacity change still needs a CAN bridge for charging/gauge.
 
 function appendPairLog(m) {
   const log = document.getElementById("pairLog");
@@ -661,7 +628,6 @@ function appendPairLog(m) {
 function savePairLog() {
   try { localStorage.setItem("bluefyPairLog", document.getElementById("pairLog").textContent); } catch (_) {}
 }
-window.addEventListener("DOMContentLoaded", () => { try { restorePairLog(); } catch (_) {} });
 function restorePairLog() {
   try { const t = localStorage.getItem("bluefyPairLog"); if (t) document.getElementById("pairLog").textContent = t; } catch (_) {}
 }
@@ -676,136 +642,90 @@ function downloadPairLog() {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-function cancelPairing(announce) {
-  if (!pairState) return;
-  if (pairState.tpTimer) clearInterval(pairState.tpTimer);
-  if (pairState.idleTimer) clearTimeout(pairState.idleTimer);
-  pairState = null;
-  const box = document.getElementById("keyEntryBox");
-  if (box) box.classList.add("hidden");
-  if (announce) { appendPairLog("[CANCELLED] Pairing session closed. Tap Start Pairing to begin again."); configureLbcBus(); }
+// Decode printable ASCII from a hex string (the bytes after the 61 83 service echo).
+function decodeAscii(hex) {
+  let out = "";
+  for (let i = 0; i + 1 < hex.length; i += 2) {
+    const c = parseInt(hex.slice(i, i + 2), 16);
+    out += (c >= 0x20 && c <= 0x7e) ? String.fromCharCode(c) : ".";
+  }
+  return out;
 }
 
-async function startPairing() {
+async function readBatteryId() {
   if (isBusy || !transport) return;
-  cancelPairing(false);
   isBusy = true;
-  const gen = document.getElementById("genSelect").value;
   const add = appendPairLog;
-  document.getElementById("capturedSeedBanner").classList.add("hidden");
-  document.getElementById("keyEntryBox").classList.add("hidden");
-  document.getElementById("pairLog").textContent = `[PAIRING] Starting P3102 pairing (${gen.toUpperCase()})...`;
+  document.getElementById("pairLog").textContent = "[READ ID] Reading new battery ID from the pack (79B -> 21 83)...";
   savePairLog();
-
-  let tpTimer = null;
   try {
-    add("1. Reading replacement battery ID (79B -> 21 83)...");
-    await sendCmd("ATCAF1");
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
-    const idLines = await sendCmd("21 83");
-    const lbcIdHex = idLines.join(" | ");
-    add("   Battery ID: " + lbcIdHex);
-
-    add("2. Targeting VCM (797 -> 79A) and configuring flow control...");
-    await sendCmd("ATSH 797");
-    await sendCmd("ATCRA 79A");
-    await sendCmd("ATFCSH 797");
-    await sendCmd("ATFCSD 30 00 00");
-    await sendCmd("ATFCSM 1");
-
-    add("3. Entering Extended Diagnostic Session (10 03)...");
-    const sessResp = await sendCmd("10 03");
-    if (!sessResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("5003")))
-      throw new Error("VCM rejected Extended Session (10 03): " + sessResp.join(" | "));
-
-    // keep the session alive while you compute the key
-    tpTimer = setInterval(() => { if (!isBusy) sendCmd("3E 00").catch(() => {}); }, 2000);
-
-    const reqSub = gen === "ze0" ? "27 01" : "27 11";
-    const seedTag = gen === "ze0" ? "6701" : "6711";
-    add(`4. Requesting VCM security seed (${reqSub})...`);
-    const seedResp = await sendCmd(reqSub);
-    const joined = seedResp.join("").replace(/\s+/g, "").toUpperCase();
-    const idx = joined.indexOf(seedTag);
-    if (idx === -1 || joined.length < idx + 12)
-      throw new Error("VCM did not return a valid seed: " + seedResp.join(" | "));
-    const seedHex = joined.slice(idx + 4, idx + 12);
-    const formattedSeed = seedHex.match(/.{2}/g).join(" ");
-    add("   Captured seed: " + formattedSeed);
-
-    pairState = { gen, tpTimer, seedHex: formattedSeed, lbcIdHex, idleTimer: null };
-    tpTimer = null;  // ownership moved to pairState
-
-    document.getElementById("capturedSeedHex").textContent = formattedSeed;
-    document.getElementById("capturedSeedBanner").classList.remove("hidden");
-    document.getElementById("keyInput").value = "";
-    document.getElementById("keyEntryBox").classList.remove("hidden");
-    loadUdsTemplate(gen, formattedSeed, lbcIdHex);
-    add("");
-    add("SEED READY - session held open (3E 00 every 2s).");
-    add("Compute the key for this seed in Dala's BatteryPairingTool, enter it below,");
-    add("and tap Unlock & Pair within about 5 minutes.");
-
-    pairState.idleTimer = setTimeout(() => {
-      appendPairLog("[TIMED OUT] No key entered in time; keep-alive stopped. Tap Start Pairing for a fresh seed.");
-      cancelPairing(false);
-      configureLbcBus();
-    }, 5 * 60 * 1000);
+    await sendCmd("ATCAF0");
+    const resp = await sendCmd("21 83");
+    const bytes = assembleIsoTp(resp, "7BB");            // [0x61,0x83, ...battery ID ASCII...]
+    const payloadHex = bytes.slice(2).map(b => b.toString(16).padStart(2, "0")).join("");
+    const ascii = decodeAscii(payloadHex).replace(/\.+$/, "").trim();
+    const raw = document.getElementById("idRaw");
+    raw.classList.remove("hidden");
+    raw.textContent = "Battery reports: " + (ascii || "(nothing readable)") + "   [raw: " + resp.join(" | ") + "]";
+    // Prefill with the longest alphanumeric run (the likely ID); user must verify against the pack.
+    const tokens = (ascii.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length);
+    if (tokens.length) document.getElementById("idInput").value = tokens[0];
+    add("Read complete. Check the ID against the pack / LeafSpy ECU Versions, then tap Write ID.");
+    add("If the box is empty or wrong, type the ID by hand.");
   } catch (e) {
-    add("ERROR: " + e.message);
-    if (tpTimer) clearInterval(tpTimer);
-    await configureLbcBus();
+    add("ERROR reading ID: " + e.message);
   } finally {
+    await configureLbcBus();
     savePairLog();
     isBusy = false;
   }
 }
 
-async function unlockAndPair() {
-  if (isBusy || !transport || !pairState) return;
-  const raw = (document.getElementById("keyInput").value || "").toUpperCase().replace(/[^0-9A-F]/g, "");
-  if (raw.length !== 8) { alert("Enter the 4-byte key as 8 hex characters, e.g. 1A2B3C4D or 1A 2B 3C 4D."); return; }
-  const keyHex = raw.match(/.{2}/g).join(" ");
-  const gen = pairState.gen;
-  const keySub = gen === "ze0" ? "27 02" : "27 12";
-  const okTag = gen === "ze0" ? "6702" : "6712";
-  const seed = pairState.seedHex;
-
+async function writePairing() {
+  if (isBusy || !transport) return;
+  const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{6,12}$/.test(id)) {
+    alert("Enter the battery ID first (letters and digits, e.g. BC110298).");
+    return;
+  }
+  const idHex = Array.from(id).map(c => c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()).join(" ");
   isBusy = true;
-  if (pairState.idleTimer) clearTimeout(pairState.idleTimer);
-  if (pairState.tpTimer) { clearInterval(pairState.tpTimer); pairState.tpTimer = null; }  // pause keep-alive during the key exchange
   const add = appendPairLog;
+  document.getElementById("pairLog").textContent = `[PAIR] Writing battery ID "${id}" to the VCM...`;
+  savePairLog();
+  let tpTimer = null;
   try {
-    add(`5. Sending key (${keySub} ${keyHex})...`);
-    const unlockResp = await sendCmd(`${keySub} ${keyHex}`);
-    const joinedUnlock = unlockResp.join("").replace(/\s+/g, "").toUpperCase();
+    add("1. Targeting VCM (797 -> 79A) and configuring flow control...");
+    await sendCmd("ATSH 797");
+    await sendCmd("ATCRA 79A");
+    await sendCmd("ATCAF1");
+    await sendCmd("ATFCSH 797");
+    await sendCmd("ATFCSD 30 00 00");
+    await sendCmd("ATFCSM 1");
 
-    if (joinedUnlock.includes("7F2735")) {
-      add("[KEY REJECTED] VCM returned 7F 27 35 (invalid key). Stopping after one try to avoid a lockout.");
-      add("Re-check the key for THIS seed (" + seed + "). Tap Start Pairing to get a fresh seed before trying again.");
-      cancelPairing(false);
-      return;
+    add(`2. Writing battery ID (3B 1F ${idHex})...`);
+    const resp = await sendCmd(`3B 1F ${idHex}`);
+    const joined = resp.join("").replace(/\s+/g, "").toUpperCase();
+    if (joined.includes("7F3B")) {
+      const p = joined.indexOf("7F3B"); const nrc = joined.slice(p + 4, p + 6);
+      throw new Error("VCM rejected the ID write (7F 3B " + (nrc || "?") + "). Re-check the battery ID; nothing was changed.");
     }
-    if (!joinedUnlock.includes(okTag))
-      throw new Error("Unexpected reply to key: " + unlockResp.join(" | "));
-    add("   VCM security unlocked (" + okTag.slice(0,2) + " " + okTag.slice(2) + ").");
+    if (!joined.includes("7B1F")) {
+      throw new Error("No positive response to the ID write: " + resp.join(" | "));
+    }
+    add("   VCM accepted the battery ID (7B 1F).");
 
-    add("6. Running battery pairing routine (31 01 02 00)...");
-    const routineResp = await sendCmd("31 01 02 00");
-    if (!routineResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("7101")))
-      throw new Error("Pairing routine rejected: " + routineResp.join(" | "));
-
-    add("7. Clearing P3102 on VCM (797) and battery controller (79B)...");
+    add("3. Clearing P3102 on VCM (797) and battery controller (79B)...");
     await sendCmd("14 FF FF FF");
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     await sendCmd("14 FF FF FF");
-    add("SUCCESS: battery paired and P3102 cleared. Cycle the car OFF for 15s, then back to READY.");
-    cancelPairing(false);
+    add("SUCCESS: battery ID written and P3102 cleared. Cycle the car OFF for 15s, then back to READY.");
+    add("Then Read All ECU DTCs to confirm P3102 is gone. (Capacity change still needs the CAN bridge.)");
   } catch (e) {
     add("ERROR: " + e.message);
-    cancelPairing(false);
   } finally {
     await configureLbcBus();
     savePairLog();
@@ -841,8 +761,8 @@ async function runStage2ManualScript() {
       add(`TX > ${cmd}`);
       const resp = await sendCmd(cmd);
       add(`RX < ${resp.join(" | ") || "(empty)"}`);
-      if (resp.some(r => r.replace(/\s+/g, "").toUpperCase().includes("7F2735"))) {
-        throw new Error("VCM rejected manual key (7F 27 35). Halting immediately to prevent security lockout.");
+      if (resp.some(r => r.replace(/\s+/g, "").toUpperCase().includes("7F3B"))) {
+        throw new Error("VCM rejected the write (7F 3B). Halting; re-check the battery ID.");
       }
       await new Promise(r => setTimeout(r, 80));
     }
