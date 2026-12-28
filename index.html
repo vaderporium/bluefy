@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r20</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r21</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -115,6 +115,7 @@
             <option value="ze1">ZE1 (2018+ 40/62kWh)</option>
           </select>
           <button id="btnReadId" onclick="readBatteryId()" disabled>Read battery ID</button>
+          <button id="btnProbe" onclick="probeVcm()" disabled>Probe VCM</button>
         </div>
 
         <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
@@ -275,7 +276,7 @@ function switchTab(name, btn) {
 function setConnectedUi(connected, label) {
   document.getElementById("connStatus").textContent = "Status: " + label;
   document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
-  ["btnReadId","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+  ["btnReadId","btnProbe","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !connected;
   });
@@ -735,6 +736,39 @@ async function readBatteryId() {
     }
   } catch (e) {
     add("ERROR reading ID: " + e.message);
+  } finally {
+    await configureLbcBus();
+    savePairLog();
+    isBusy = false;
+    stopPairBusy();
+  }
+}
+
+async function probeVcm() {
+  if (!transport) return;
+  startPairBusy();
+  if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
+  const add = appendPairLog;
+  document.getElementById("pairLog").textContent = "[PROBE] Interrogating the VCM (797 -> 79A). Read-only, nothing is written.";
+  savePairLog();
+  try {
+    await sendCmd("ATSH 797");
+    await sendCmd("ATCRA 79A");
+    await sendCmd("ATCAF1");
+    await sendCmd("ATAL");
+    add("Diagnostic sessions (positive = 50 xx):");
+    for (const c of ["10 C0", "10 03", "10 85", "10 92", "10 81", "10 02"]) {
+      const r = await sendCmd(c, 2500);
+      add("  " + c + " -> " + (r.join(" ") || "(none)"));
+    }
+    add("ECU identity / version reads:");
+    for (const c of ["1A 86", "1A 88", "1A 8A", "1A 8B", "1A C1", "21 80", "21 81", "21 83"]) {
+      const r = await sendCmd(c, 2500);
+      add("  " + c + " -> " + (r.join(" ") || "(none)"));
+    }
+    add("Probe done - tap Save log to phone and send it to me.");
+  } catch (e) {
+    add("Probe error: " + e.message);
   } finally {
     await configureLbcBus();
     savePairLog();
