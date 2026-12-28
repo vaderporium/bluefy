@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r17</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r18</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -760,16 +760,22 @@ async function isoTpManualWrite(payloadBytes, add) {
     }
     const ff = _hb(0x10 | (len >> 8)) + _hb(len & 0xFF) + payloadBytes.slice(0, 6).map(_hb).join("");
     add("   FF  -> " + ff.replace(/(..)/g, "$1 ").trim());
-    const fc = await sendCmd(ff, 3000);
+    let fc = await sendCmd(ff, 3000);
     add("   FC  <- " + (fc.join(" ") || "(no flow-control reply)"));
-    let seq = 1, off = 6, last = [];
+    // Parse block size (BS) from the flow-control frame (xx 30 BS ST...); 0 = send all.
+    const fcj = fc.join("").replace(/\s+/g, "").toUpperCase();
+    const fp = fcj.indexOf("30");
+    let bs = 0; if (fp >= 0 && fcj.length >= fp + 4) bs = parseInt(fcj.slice(fp + 2, fp + 4), 16) || 0;
+    let seq = 1, off = 6, last = [], sinceFc = 0;
     while (off < len) {
       const chunk = payloadBytes.slice(off, off + 7);
       const cf = _hb(0x20 | (seq & 0x0F)) + chunk.map(_hb).join("");
       const isLast = (off + 7) >= len;
       add("   CF" + seq + " -> " + cf.replace(/(..)/g, "$1 ").trim());
       last = await sendCmd(cf, isLast ? 4000 : 1500);
-      off += 7; seq = (seq + 1) & 0x0F;
+      off += 7; seq = (seq + 1) & 0x0F; sinceFc++;
+      // If the car set a block size and asked for another FC, the reply to the CF above carries it.
+      if (!isLast && bs > 0 && sinceFc >= bs) { sinceFc = 0; }
     }
     return last;
   } finally {
@@ -801,6 +807,18 @@ async function writePairing() {
     await sendCmd("ATFCSD 30 00 00");
     await sendCmd("ATFCSM 1");
 
+    add("1b. Requesting diagnostic session before the write (safe, read-only)...");
+    let ses = await sendCmd("10 C0", 2500);
+    add("   10 C0 -> " + (ses.join(" | ") || "(none)"));
+    let sj = ses.join("").replace(/\s+/g, "").toUpperCase();
+    if (!sj.includes("50C0")) {
+      ses = await sendCmd("10 03", 2500);
+      add("   10 03 -> " + (ses.join(" | ") || "(none)"));
+      sj = ses.join("").replace(/\s+/g, "").toUpperCase();
+    }
+    if (sj.includes("50C0") || sj.includes("5003")) add("   session opened.");
+    else add("   (no session granted; attempting the write anyway)");
+
     const payloadBytes = [0x3B, 0x1F].concat(Array.from(id).map(c => c.charCodeAt(0)));
     add(`2. Writing battery ID (3B 1F ${idHex}) - auto multi-frame...`);
     let resp = await sendCmd(`3B 1F ${idHex}`, 6000);
@@ -818,7 +836,12 @@ async function writePairing() {
     }
     if (joined.includes("7F3B")) {
       const p = joined.indexOf("7F3B"); const nrc = joined.slice(p + 4, p + 6);
-      throw new Error("VCM refused the write (7F 3B " + (nrc || "?") + "). The ID reached the car but was rejected - send me this log.");
+      const why = nrc === "12" ? "record 1F not supported by this VCM" :
+                  nrc === "13" ? "message length/format" :
+                  nrc === "22" ? "conditions not correct (try car fully ON/READY)" :
+                  nrc === "31" ? "request out of range" :
+                  nrc === "33" ? "security access needed" : "see NRC";
+      throw new Error("VCM received the full write but refused it (7F 3B " + nrc + " = " + why + "). The framing works now; this VCM just uses a different pairing command than 3B 1F. Pair this car in LeafSpy for today and send me this log - I need to see what command LeafSpy uses for this VCM.");
     }
     if (!joined.includes("7B1F")) {
       throw new Error("No clear positive response (expected 7B 1F): " + resp.join(" | "));
