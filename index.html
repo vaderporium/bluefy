@@ -437,9 +437,14 @@ function connectSimulator(simMode = "auto_ok") {
           [16,17,18,16].forEach((tc, i) => { p[4 + i*3] = tc & 255; });
           return onIncomingText(encodeIsoTp("7BB", p));
         }
+        if (svc === "2184") {
+          const p = [0x61, 0x84];
+          for (const ch of "BC110298") p.push(ch.charCodeAt(0));
+          return onIncomingText(encodeIsoTp("7BB", p));
+        }
         if (svc === "2183") {
           const idp = [0x61, 0x83];
-          for (const ch of "BC110298") idp.push(ch.charCodeAt(0));
+          for (const ch of "48kWhTB") idp.push(ch.charCodeAt(0));
           return onIncomingText(encodeIsoTp("7BB", idp));
         }
       }
@@ -697,28 +702,33 @@ async function readBatteryId() {
   startPairBusy();
   if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
   const add = appendPairLog;
-  document.getElementById("pairLog").textContent = "[READ ID] Reading new battery ID from the pack (79B -> 21 83)...";
+  document.getElementById("pairLog").textContent = "[READ ID] Reading battery serial (79B -> 21 84)...";
   savePairLog();
+  const decodeFrom = (bytes, sid) => {
+    if (!bytes || bytes.length < 2 || bytes[0] !== 0x61 || bytes[1] !== sid) return "";
+    return decodeAscii(bytes.slice(2).map(b => b.toString(16).padStart(2, "0")).join("")).replace(/\.+$/, "").trim();
+  };
   try {
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     await sendCmd("ATCAF0");
-    const resp = await sendCmd(udsReq("2183"));          // "022183" - length-prefixed, like the live-data reads
-    const bytes = assembleIsoTp(resp, "7BB");            // [0x61,0x83, ...battery ID ASCII...]
-    const payloadHex = bytes.slice(2).map(b => b.toString(16).padStart(2, "0")).join("");
-    const ascii = decodeAscii(payloadHex).replace(/\.+$/, "").trim();
+    const r84 = await sendCmd(udsReq("2184"));           // battery SERIAL number (what LeafSpy shows as the ID)
+    const serial = decodeFrom(assembleIsoTp(r84, "7BB"), 0x84);
+    const r83 = await sendCmd(udsReq("2183"));           // version / capacity descriptor (reference only)
+    const descr = decodeFrom(assembleIsoTp(r83, "7BB"), 0x83);
     const raw = document.getElementById("idRaw");
     raw.classList.remove("hidden");
-    raw.textContent = "Battery reports: " + (ascii || "(nothing readable)") + "   [raw: " + (resp.join(" | ") || "no data") + "]";
-    // Prefill with the longest alphanumeric run (the likely ID); user must verify against the pack.
-    const tokens = (ascii.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length);
-    if (tokens.length) {
-      document.getElementById("idInput").value = tokens[0];
+    raw.innerHTML = "Serial (21 84): <b>" + (serial || "(none)") + "</b><br>Version (21 83): " + (descr || "(none)") +
+      "<br><span style='opacity:.7'>raw 84: " + (r84.join(" | ") || "no data") + "</span>";
+    const token = (serial.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length)[0] || "";
+    if (token) {
+      document.getElementById("idInput").value = token;
       syncIdIntoScript();
-      add("Read complete. Check this against the pack label, then tap Write ID.");
+      add("Read the battery serial: " + token);
+      add("Check it matches the pack / LeafSpy ECU Versions before you Write. If pairing doesn't clear, the ID may be a specific part of this - tell me and I'll adjust.");
     } else {
-      add("Could not auto-read the ID from this car. Car must be ON (not just accessory).");
-      add("Type the ID by hand instead - it's on the pack label, or in LeafSpy's ECU Versions screen - then tap Write ID. That works exactly the same.");
+      add("Couldn't read the serial (21 84). Car must be ON (not just accessory); some packs need it.");
+      add("Type the ID by hand from the pack label or LeafSpy ECU Versions, then tap Write ID.");
     }
   } catch (e) {
     add("ERROR reading ID: " + e.message);
