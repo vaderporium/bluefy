@@ -121,6 +121,7 @@
           <button class="green" id="btnWriteId" onclick="writePairing()" disabled>Write ID &amp; Clear P3102</button>
         </div>
         <div class="note" style="margin-top:0;">Enter the ID exactly as shown on the pack / in LeafSpy's ECU Versions screen. A wrong ID just fails to clear P3102 &mdash; it cannot lock the car (no security step is involved).</div>
+        <div id="pairBusy" class="hidden" style="margin-top:8px;font-size:13px;color:var(--accent);font-weight:700;">&#9203; Working&hellip; <span id="pairBusySecs">0</span>s</div>
 
         <details id="advancedBox" style="margin-top:8px;">
           <summary style="font-size:12px;color:var(--muted);cursor:pointer;">Advanced: raw UDS script</summary>
@@ -633,6 +634,31 @@ function drawCellChart(cells, minV, maxV, avgV) {
 // pairing is WriteDataByLocalIdentifier 3B 1F <8 ASCII bytes of the battery ID> to the VCM (0x797).
 // Confirmed on ZE0/AZE0 direct swaps. A capacity change still needs a CAN bridge for charging/gauge.
 
+let _busyTimer = null, _busyStart = 0;
+function startPairBusy() {
+  _busyStart = Date.now();
+  const el = document.getElementById("pairBusy"), secs = document.getElementById("pairBusySecs");
+  if (!el) return;
+  el.classList.remove("hidden");
+  secs.textContent = "0";
+  clearInterval(_busyTimer);
+  _busyTimer = setInterval(() => { secs.textContent = Math.round((Date.now() - _busyStart) / 1000); }, 250);
+}
+function stopPairBusy() {
+  clearInterval(_busyTimer); _busyTimer = null;
+  const el = document.getElementById("pairBusy");
+  if (el) el.classList.add("hidden");
+}
+// Wait for the shared adapter to be free (telemetry polls use it too), then claim it.
+async function claimBus(maxMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    if (!isBusy) { isBusy = true; return true; }   // check-and-claim in one tick
+    await new Promise(r => setTimeout(r, 120));
+  }
+  return false;
+}
+
 function appendPairLog(m) {
   const log = document.getElementById("pairLog");
   log.textContent += "\n" + m;
@@ -668,8 +694,8 @@ function decodeAscii(hex) {
 
 async function readBatteryId() {
   if (!transport) return;
-  if (isBusy) { alert("Still finishing the last step - wait a second and tap again."); return; }
-  isBusy = true;
+  startPairBusy();
+  if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
   const add = appendPairLog;
   document.getElementById("pairLog").textContent = "[READ ID] Reading new battery ID from the pack (79B -> 21 83)...";
   savePairLog();
@@ -700,23 +726,23 @@ async function readBatteryId() {
     await configureLbcBus();
     savePairLog();
     isBusy = false;
+    stopPairBusy();
   }
 }
 
 async function writePairing() {
   if (!transport) return;
-  if (isBusy) { alert("Still finishing the last step - wait a second and tap Write again."); return; }
   const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
   if (!/^[A-Z0-9]{6,12}$/.test(id)) {
     alert("Enter the battery ID first (letters and digits, e.g. BC110298).");
     return;
   }
   const idHex = Array.from(id).map(c => c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()).join(" ");
-  isBusy = true;
+  startPairBusy();
+  if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
   const add = appendPairLog;
   document.getElementById("pairLog").textContent = `[PAIR] Writing battery ID "${id}" to the VCM...`;
   savePairLog();
-  let tpTimer = null;
   try {
     add("1. Targeting VCM (797 -> 79A) and configuring flow control...");
     await sendCmd("ATSH 797");
@@ -751,6 +777,7 @@ async function writePairing() {
     await configureLbcBus();
     savePairLog();
     isBusy = false;
+    stopPairBusy();
   }
 }
 
