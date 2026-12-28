@@ -117,7 +117,7 @@
         <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
 
         <div class="row" style="margin-bottom:8px;">
-          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="Battery ID, e.g. BC110298" />
+          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" oninput="syncIdIntoScript()" placeholder="Battery ID, e.g. BC110298" />
           <button class="green" id="btnWriteId" onclick="writePairing()" disabled>Write ID &amp; Clear P3102</button>
         </div>
         <div class="note" style="margin-top:0;">Enter the ID exactly as shown on the pack / in LeafSpy's ECU Versions screen. A wrong ID just fails to clear P3102 &mdash; it cannot lock the car (no security step is involved).</div>
@@ -235,8 +235,22 @@ ATCRA 7BB
 14 FF FF FF`
 };
 
+function idToHex(id) {
+  return Array.from((id || "").trim().toUpperCase())
+    .map(c => c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()).join(" ");
+}
+// Put the current battery ID into the "3B 1F ..." line of the advanced script.
+function syncIdIntoScript() {
+  const ta = document.getElementById("udsScriptInput");
+  if (!ta) return;
+  const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
+  if (!ta.value.trim()) ta.value = UDS_TEMPLATES[document.getElementById("genSelect").value] || UDS_TEMPLATES.ze0;
+  if (!/^[A-Z0-9]{6,12}$/.test(id)) return;
+  ta.value = ta.value.replace(/^3B 1F .*$/m, "3B 1F " + idToHex(id));
+}
 function loadUdsTemplate(gen) {
   document.getElementById("udsScriptInput").value = UDS_TEMPLATES[gen] || UDS_TEMPLATES.ze0;
+  syncIdIntoScript();
 }
 
 function toggleManualFallback(show) {
@@ -674,6 +688,7 @@ async function readBatteryId() {
     const tokens = (ascii.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length);
     if (tokens.length) {
       document.getElementById("idInput").value = tokens[0];
+      syncIdIntoScript();
       add("Read complete. Check this against the pack label, then tap Write ID.");
     } else {
       add("Could not auto-read the ID from this car. Car must be ON (not just accessory).");
