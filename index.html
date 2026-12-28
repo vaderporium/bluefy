@@ -663,18 +663,22 @@ async function readBatteryId() {
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     await sendCmd("ATCAF0");
-    const resp = await sendCmd("21 83");
+    const resp = await sendCmd(udsReq("2183"));          // "022183" - length-prefixed, like the live-data reads
     const bytes = assembleIsoTp(resp, "7BB");            // [0x61,0x83, ...battery ID ASCII...]
     const payloadHex = bytes.slice(2).map(b => b.toString(16).padStart(2, "0")).join("");
     const ascii = decodeAscii(payloadHex).replace(/\.+$/, "").trim();
     const raw = document.getElementById("idRaw");
     raw.classList.remove("hidden");
-    raw.textContent = "Battery reports: " + (ascii || "(nothing readable)") + "   [raw: " + resp.join(" | ") + "]";
+    raw.textContent = "Battery reports: " + (ascii || "(nothing readable)") + "   [raw: " + (resp.join(" | ") || "no data") + "]";
     // Prefill with the longest alphanumeric run (the likely ID); user must verify against the pack.
     const tokens = (ascii.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length);
-    if (tokens.length) document.getElementById("idInput").value = tokens[0];
-    add("Read complete. Check the ID against the pack / LeafSpy ECU Versions, then tap Write ID.");
-    add("If the box is empty or wrong, type the ID by hand.");
+    if (tokens.length) {
+      document.getElementById("idInput").value = tokens[0];
+      add("Read complete. Check this against the pack label, then tap Write ID.");
+    } else {
+      add("Could not auto-read the ID from this car. Car must be ON (not just accessory).");
+      add("Type the ID by hand instead - it's on the pack label, or in LeafSpy's ECU Versions screen - then tap Write ID. That works exactly the same.");
+    }
   } catch (e) {
     add("ERROR reading ID: " + e.message);
   } finally {
