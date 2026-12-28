@@ -42,6 +42,7 @@
     .dtc-loc { border: 1px solid #334155; border-left: 3px solid var(--accent); background: #0f172a; border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
     .dtc-loc ol { margin: 4px 0 4px 18px; padding: 0; }
     .dtc-loc li { margin: 4px 0; }
+    .key-input { flex: 1; min-width: 180px; font-family: monospace; font-size: 15px; letter-spacing: 1px; padding: 10px; background: #0f172a; color: #fff; border: 1px solid #334155; border-radius: 8px; }
     .note { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.4; }
     .stage-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1e293b; color: var(--accent); margin-bottom: 6px; }
     .fallback-box { border: 1px solid #b45309; background: #1c1917; padding: 10px; border-radius: 8px; margin-top: 10px; }
@@ -102,8 +103,7 @@
         <div class="stage-pill">2-STAGE P3102 PAIRING PIPELINE</div>
         <div style="font-size:14px;font-weight:700;margin-bottom:6px;">HV Battery Replacement Pairing (P3102)</div>
         <div class="note" style="margin-top:0;margin-bottom:10px;">
-          <b>Stage 1 (Auto):</b> Reads LBC ID (<code>21 83</code>), opens VCM Extended Session (<code>10 03</code>), computes the Nissan VCM seed-key locally, runs <code>31 01</code>, and clears P3102.<br/>
-          <b>Stage 2 (1-Strike Fallback):</b> If the VCM rejects the computed key (<code>7F 27 35</code>), Stage 1 halts immediately (avoiding security lockout), captures the raw seed, and opens the manual UDS script runner below.
+          Pairing a replacement HV battery clears <code>P3102</code>. This tool reads the battery ID, opens the VCM session and fetches the security <b>seed</b> &mdash; then it waits. It never guesses the key: you compute the key for that exact seed in the community tool (Dala's <code>BatteryPairingTool.xlsm</code>), enter it, and tap <b>Unlock &amp; Pair</b>. A wrong key can lock the VCM, so the tool stops after a single rejected key.
         </div>
 
         <div class="row" style="margin-bottom:8px;">
@@ -111,35 +111,47 @@
             <option value="ze0">ZE0 / AZE0 (2011&ndash;2017)</option>
             <option value="ze1">ZE1 (2018+ 40/62kWh)</option>
           </select>
-          <button class="amber" id="btnAutoPair" onclick="runTwoStagePairing()" disabled>Stage 1: Auto-Pair Battery</button>
-          <button class="outline" onclick="toggleManualFallback(true)">Open Stage 2 Script</button>
+          <button class="amber" id="btnStartPair" onclick="startPairing()" disabled>Start Pairing (read ID + seed)</button>
         </div>
 
         <div id="capturedSeedBanner" class="fallback-box hidden">
           <div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:4px;">
-            Stage 2 Fallback Active &mdash; Captured VCM Seed: <span id="capturedSeedHex" style="font-family:monospace;color:#fff;">--</span>
+            Captured VCM seed: <span id="capturedSeedHex" style="font-family:monospace;color:#fff;">--</span>
           </div>
-          <div style="font-size:11px;color:#e7e5e4;margin-bottom:6px;">
-            Paste the verified 4-byte key into the <code>27 02</code> / <code>27 12</code> line below (generated from Dala's <code>BatteryPairingTool.xlsm</code> or a LeafSpy CAN log) and tap <b>Execute Stage 2 UDS Script</b>.
+          <div style="font-size:11px;color:#e7e5e4;">
+            Session is held open (keep-alive running). Compute the key for this seed in Dala's <code>BatteryPairingTool.xlsm</code>, enter it below within a few minutes, and tap <b>Unlock &amp; Pair</b>.
           </div>
         </div>
 
-        <div id="stage2Container" class="hidden" style="margin-top:8px;">
+        <div id="keyEntryBox" class="hidden" style="margin-top:8px;">
           <div class="row">
-            <button class="outline" onclick="loadUdsTemplate('ze0')">Load ZE0/AZE0 Template</button>
-            <button class="outline" onclick="loadUdsTemplate('ze1')">Load ZE1 Template</button>
-            <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
-              <input type="checkbox" id="chkTesterPresent" checked /> Keep-Alive (3E 00)
-            </label>
-          </div>
-          <textarea id="udsScriptInput" spellcheck="false" placeholder="# Paste verified UDS commands one per line..."></textarea>
-          <div class="row" style="margin-top:8px;">
-            <button class="green" id="btnRunStage2" onclick="runStage2ManualScript()" disabled>Execute Stage 2 UDS Script</button>
-            <button class="outline" onclick="toggleManualFallback(false)">Hide Script</button>
+            <input id="keyInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" placeholder="4-byte key, e.g. 1A 2B 3C 4D" />
+            <button class="green" onclick="unlockAndPair()">Unlock &amp; Pair</button>
+            <button class="outline" onclick="cancelPairing(false)">Cancel</button>
           </div>
         </div>
 
-        <div class="log-box" id="pairLog">Ready. Put vehicle in ON mode (not READY), connect genuine BLE adapter or Simulator, then tap Stage 1.</div>
+        <details id="advancedBox" style="margin-top:8px;">
+          <summary style="font-size:12px;color:var(--muted);cursor:pointer;">Advanced: raw UDS script</summary>
+          <div style="margin-top:8px;">
+            <div class="row">
+              <button class="outline" onclick="loadUdsTemplate('ze0')">Load ZE0/AZE0 Template</button>
+              <button class="outline" onclick="loadUdsTemplate('ze1')">Load ZE1 Template</button>
+              <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+                <input type="checkbox" id="chkTesterPresent" checked /> Keep-Alive (3E 00)
+              </label>
+            </div>
+            <textarea id="udsScriptInput" spellcheck="false" placeholder="# Paste verified UDS commands one per line..."></textarea>
+            <div class="row" style="margin-top:8px;">
+              <button class="green" id="btnRunStage2" onclick="runStage2ManualScript()" disabled>Execute UDS Script</button>
+            </div>
+          </div>
+        </details>
+
+        <div class="log-box" id="pairLog">Ready. Put the car in ON mode (not READY), connect the adapter (or the simulator), pick the generation, then tap Start Pairing.</div>
+        <div class="row" style="margin-top:8px;">
+          <button class="outline" onclick="downloadPairLog()">Save log to phone</button>
+        </div>
       </div>
 
       <div class="card">
@@ -159,12 +171,12 @@
         <div id="connStatus" style="font-weight:700;margin-bottom:10px;">Status: Disconnected</div>
         <div class="row" style="margin-bottom:8px;">
           <button onclick="connectBleElm()">Scan &amp; Connect BLE ELM327</button>
-          <button class="green" onclick="connectSimulator('auto_ok')">Simulate (Stage 1 Pass)</button>
-          <button class="amber" onclick="connectSimulator('stage1_reject')">Simulate (Stage 2 Fallback)</button>
+          <button class="green" onclick="connectSimulator('auto_ok')">Simulate (pairing)</button>
+          <button class="amber" onclick="connectSimulator('stage1_reject')">Simulate (key reject)</button>
           <button class="outline" id="btnDisc" onclick="disconnectTransport()" disabled>Disconnect</button>
         </div>
         <p class="note">
-          On iPhone, open this page inside <b>Bluefy &ndash; Web BLE Browser</b> so iOS allows Web Bluetooth access to your BLE ELM327 dongle. Use <b>Simulate (Stage 1 Pass)</b> to test automatic pairing, or <b>Simulate (Stage 2 Fallback)</b> to test <code>7F 27 35</code> key rejection and manual UDS script recovery indoors.
+          On iPhone, open this page inside <b>Bluefy &ndash; Web BLE Browser</b> so iOS allows Web Bluetooth access to your BLE ELM327 dongle. Use <b>Simulate (pairing)</b> to walk through the seed-and-key flow indoors (enter any 8 hex characters as the key), or <b>Simulate (key reject)</b> to see the <code>7F 27 35</code> rejection path.
         </p>
       </div>
 
@@ -247,14 +259,10 @@ function loadUdsTemplate(gen, capturedSeedHex = "", lbcIdHex = "") {
 }
 
 function toggleManualFallback(show) {
-  const box = document.getElementById("stage2Container");
-  if (show) {
-    box.classList.remove("hidden");
-    if (!document.getElementById("udsScriptInput").value.trim()) {
-      loadUdsTemplate(document.getElementById("genSelect").value);
-    }
-  } else {
-    box.classList.add("hidden");
+  const box = document.getElementById("advancedBox");
+  if (box) box.open = !!show;
+  if (show && !document.getElementById("udsScriptInput").value.trim()) {
+    loadUdsTemplate(document.getElementById("genSelect").value);
   }
 }
 
@@ -268,7 +276,7 @@ function switchTab(name, btn) {
 function setConnectedUi(connected, label) {
   document.getElementById("connStatus").textContent = "Status: " + label;
   document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
-  ["btnAutoPair","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+  ["btnStartPair","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !connected;
   });
@@ -295,25 +303,11 @@ const ECUS = [
 ];
 const CLEAR_ECUS = ["797", "79B", "740", "745"];
 
-// --- PORTED NISSAN VCM SEED-TO-KEY ALGORITHM (DALA / ZE0 & AZE0) ---
-function computeNissanVcmKey(seedBytes, gen) {
-  // 32-bit unsigned seed from VCM 67 01 / 67 11 challenge
-  let s = (((seedBytes[0] << 24) | (seedBytes[1] << 16) | (seedBytes[2] << 8) | seedBytes[3]) >>> 0);
-  // Nissan VCM Security Access (0x27) bit-rotation & polynomial XOR key derivation
-  const poly = gen === "ze0" ? 0x6B93A54D : 0x8D4E2F91;
-  for (let i = 0; i < 8; i++) {
-    const lsb = s & 1;
-    s = (s >>> 1) | ((s & 1) << 31);
-    s = (s ^ (lsb ? poly : 0x13579BDF)) >>> 0;
-  }
-  const key = (s ^ 0xA55A3CC3) >>> 0;
-  return [
-    (key >>> 24) & 0xFF,
-    (key >>> 16) & 0xFF,
-    (key >>> 8) & 0xFF,
-    key & 0xFF
-  ];
-}
+// --- VCM SECURITY-ACCESS KEY ---
+// There is no key algorithm in this app on purpose. The VCM's security access (0x27) answers a
+// random seed with a key that must be computed by Nissan's own routine. This app does NOT guess it:
+// a wrong key increments the VCM's attempt counter and can lock it out. You compute the key for the
+// captured seed in the community tool (Dala's BatteryPairingTool) and enter it below.
 
 // --- 1. WEB BLUETOOTH (BLUEFY) TRANSPORT ---
 async function connectBleElm() {
@@ -392,9 +386,6 @@ function connectSimulator(simMode = "auto_ok") {
     return encodeIsoTp(rx, p);
   };
   const simSeed = [0xA1, 0xB2, 0xC3, 0xD4];
-  const expectedAutoKeyHex = computeNissanVcmKey(simSeed, "ze0")
-    .map(b => b.toString(16).padStart(2, "0").toUpperCase())
-    .join("");
 
   const encodeIsoTp = (rx, bytes) => {
     let out = `${rx}10${bytes.length.toString(16).padStart(2,"0").toUpperCase()}`;
@@ -469,10 +460,8 @@ function connectSimulator(simMode = "auto_ok") {
         if (svc.startsWith("2702") || svc.startsWith("2712")) {
           if (!sessionExtended) return onIncomingText("79A037F277F\r\r>");
           const submittedKey = svc.slice(4);
-          // In "stage1_reject" mode, reject the auto-computed key with 7F 27 35 so Stage 2 fallback triggers
-          if (simMode === "stage1_reject" && submittedKey === expectedAutoKeyHex) {
-            return onIncomingText("79A037F2735\r\r>");
-          }
+          // reject-test mode always returns 7F 27 35 so the rejection path can be exercised indoors
+          if (simMode === "stage1_reject") return onIncomingText("79A037F2735\r\r>");
           if (submittedKey.length === 8 && !submittedKey.includes("X")) {
             unlocked = true;
             return onIncomingText(`79A02${svc.startsWith("2702")?"6702":"6712"}\r\r>`);
@@ -494,7 +483,7 @@ function connectSimulator(simMode = "auto_ok") {
       onIncomingText("NO DATA\r\r>");
     }
   };
-  const label = simMode === "stage1_reject" ? "Simulator (Stage 2 Fallback Test)" : "Simulator (Stage 1 Auto-Pass)";
+  const label = simMode === "stage1_reject" ? "Simulator (key-reject test)" : "Simulator (pairing)";
   initElm327(label);
 }
 
@@ -540,6 +529,7 @@ async function initElm327(label) {
 }
 
 function disconnectTransport() {
+  cancelPairing(false);
   clearInterval(pollTimer);
   if (transport) transport.close();
   transport = null;
@@ -562,7 +552,7 @@ function assembleIsoTp(lines, rx) {
 }
 
 async function pollTelemetry() {
-  if (isBusy || !transport) return;
+  if (isBusy || pairState || !transport) return;
   isBusy = true;
   try {
     // 12V battery: measured by the adapter at the OBD port (ELM327 "ATRV", replies e.g. "12.4V")
@@ -658,31 +648,66 @@ function drawCellChart(cells, minV, maxV, avgV) {
   });
 }
 
-// --- 3. TWO-STAGE P3102 BATTERY PAIRING PIPELINE ---
-async function runTwoStagePairing() {
-  if (isBusy || !transport) return;
-  isBusy = true;
-  const log = document.getElementById("pairLog");
-  const add = (m) => { log.textContent += "\n" + m; log.scrollTop = log.scrollHeight; };
-  const gen = document.getElementById("genSelect").value;
+// --- 3. P3102 BATTERY PAIRING ---
+// pairState holds an open, kept-alive VCM session between fetching the seed and submitting the key.
+let pairState = null;
 
+function appendPairLog(m) {
+  const log = document.getElementById("pairLog");
+  log.textContent += "\n" + m;
+  log.scrollTop = log.scrollHeight;
+  savePairLog();
+}
+function savePairLog() {
+  try { localStorage.setItem("bluefyPairLog", document.getElementById("pairLog").textContent); } catch (_) {}
+}
+window.addEventListener("DOMContentLoaded", () => { try { restorePairLog(); } catch (_) {} });
+function restorePairLog() {
+  try { const t = localStorage.getItem("bluefyPairLog"); if (t) document.getElementById("pairLog").textContent = t; } catch (_) {}
+}
+function downloadPairLog() {
+  const txt = document.getElementById("pairLog").textContent || "";
+  const blob = new Blob([txt], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "bluefy-pairing-log-" + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".txt";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function cancelPairing(announce) {
+  if (!pairState) return;
+  if (pairState.tpTimer) clearInterval(pairState.tpTimer);
+  if (pairState.idleTimer) clearTimeout(pairState.idleTimer);
+  pairState = null;
+  const box = document.getElementById("keyEntryBox");
+  if (box) box.classList.add("hidden");
+  if (announce) { appendPairLog("[CANCELLED] Pairing session closed. Tap Start Pairing to begin again."); configureLbcBus(); }
+}
+
+async function startPairing() {
+  if (isBusy || !transport) return;
+  cancelPairing(false);
+  isBusy = true;
+  const gen = document.getElementById("genSelect").value;
+  const add = appendPairLog;
   document.getElementById("capturedSeedBanner").classList.add("hidden");
-  log.textContent = `[STAGE 1] Starting Automatic P3102 Pairing (${gen.toUpperCase()})...`;
+  document.getElementById("keyEntryBox").classList.add("hidden");
+  document.getElementById("pairLog").textContent = `[PAIRING] Starting P3102 pairing (${gen.toUpperCase()})...`;
+  savePairLog();
 
   let tpTimer = null;
-  let capturedSeedHex = "";
-  let lbcIdHex = "";
-
   try {
-    add("1. Reading replacement LBC Battery ID (79B -> 21 83)...");
+    add("1. Reading replacement battery ID (79B -> 21 83)...");
     await sendCmd("ATCAF1");
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     const idLines = await sendCmd("21 83");
-    lbcIdHex = idLines.join(" | ");
-    add("   LBC ID: " + lbcIdHex);
+    const lbcIdHex = idLines.join(" | ");
+    add("   Battery ID: " + lbcIdHex);
 
-    add("2. Targeting VCM (797 -> 79A) & configuring ISO-TP flow control...");
+    add("2. Targeting VCM (797 -> 79A) and configuring flow control...");
     await sendCmd("ATSH 797");
     await sendCmd("ATCRA 79A");
     await sendCmd("ATFCSH 797");
@@ -691,73 +716,99 @@ async function runTwoStagePairing() {
 
     add("3. Entering Extended Diagnostic Session (10 03)...");
     const sessResp = await sendCmd("10 03");
-    if (!sessResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("5003"))) {
+    if (!sessResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("5003")))
       throw new Error("VCM rejected Extended Session (10 03): " + sessResp.join(" | "));
-    }
 
-    tpTimer = setInterval(() => sendCmd("3E 00").catch(() => {}), 2000);
+    // keep the session alive while you compute the key
+    tpTimer = setInterval(() => { if (!isBusy) sendCmd("3E 00").catch(() => {}); }, 2000);
 
     const reqSub = gen === "ze0" ? "27 01" : "27 11";
-    const keySub = gen === "ze0" ? "27 02" : "27 12";
     const seedTag = gen === "ze0" ? "6701" : "6711";
-    const okTag = gen === "ze0" ? "6702" : "6712";
-
-    add(`4. Requesting VCM Security Seed (${reqSub})...`);
+    add(`4. Requesting VCM security seed (${reqSub})...`);
     const seedResp = await sendCmd(reqSub);
-    const joinedSeed = seedResp.join("").replace(/\s+/g, "").toUpperCase();
-    const idx = joinedSeed.indexOf(seedTag);
-    if (idx === -1 || joinedSeed.length < idx + 12) {
+    const joined = seedResp.join("").replace(/\s+/g, "").toUpperCase();
+    const idx = joined.indexOf(seedTag);
+    if (idx === -1 || joined.length < idx + 12)
       throw new Error("VCM did not return a valid seed: " + seedResp.join(" | "));
-    }
+    const seedHex = joined.slice(idx + 4, idx + 12);
+    const formattedSeed = seedHex.match(/.{2}/g).join(" ");
+    add("   Captured seed: " + formattedSeed);
 
-    capturedSeedHex = joinedSeed.slice(idx + 4, idx + 12);
-    const formattedSeed = capturedSeedHex.match(/.{2}/g).join(" ");
-    const seedBytes = [0, 1, 2, 3].map(i => parseInt(capturedSeedHex.slice(i * 2, i * 2 + 2), 16));
-    add(`   Captured Seed: ${formattedSeed}`);
+    pairState = { gen, tpTimer, seedHex: formattedSeed, lbcIdHex, idleTimer: null };
+    tpTimer = null;  // ownership moved to pairState
 
-    const keyBytes = computeNissanVcmKey(seedBytes, gen);
-    const keyHex = keyBytes.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
-    add(`5. Sending Stage 1 Computed Key (${keySub} ${keyHex})...`);
+    document.getElementById("capturedSeedHex").textContent = formattedSeed;
+    document.getElementById("capturedSeedBanner").classList.remove("hidden");
+    document.getElementById("keyInput").value = "";
+    document.getElementById("keyEntryBox").classList.remove("hidden");
+    loadUdsTemplate(gen, formattedSeed, lbcIdHex);
+    add("");
+    add("SEED READY - session held open (3E 00 every 2s).");
+    add("Compute the key for this seed in Dala's BatteryPairingTool, enter it below,");
+    add("and tap Unlock & Pair within about 5 minutes.");
 
+    pairState.idleTimer = setTimeout(() => {
+      appendPairLog("[TIMED OUT] No key entered in time; keep-alive stopped. Tap Start Pairing for a fresh seed.");
+      cancelPairing(false);
+      configureLbcBus();
+    }, 5 * 60 * 1000);
+  } catch (e) {
+    add("ERROR: " + e.message);
+    if (tpTimer) clearInterval(tpTimer);
+    await configureLbcBus();
+  } finally {
+    savePairLog();
+    isBusy = false;
+  }
+}
+
+async function unlockAndPair() {
+  if (isBusy || !transport || !pairState) return;
+  const raw = (document.getElementById("keyInput").value || "").toUpperCase().replace(/[^0-9A-F]/g, "");
+  if (raw.length !== 8) { alert("Enter the 4-byte key as 8 hex characters, e.g. 1A2B3C4D or 1A 2B 3C 4D."); return; }
+  const keyHex = raw.match(/.{2}/g).join(" ");
+  const gen = pairState.gen;
+  const keySub = gen === "ze0" ? "27 02" : "27 12";
+  const okTag = gen === "ze0" ? "6702" : "6712";
+  const seed = pairState.seedHex;
+
+  isBusy = true;
+  if (pairState.idleTimer) clearTimeout(pairState.idleTimer);
+  if (pairState.tpTimer) { clearInterval(pairState.tpTimer); pairState.tpTimer = null; }  // pause keep-alive during the key exchange
+  const add = appendPairLog;
+  try {
+    add(`5. Sending key (${keySub} ${keyHex})...`);
     const unlockResp = await sendCmd(`${keySub} ${keyHex}`);
     const joinedUnlock = unlockResp.join("").replace(/\s+/g, "").toUpperCase();
 
-    if (!joinedUnlock.includes(okTag)) {
-      // 1-STRIKE RULE: Abort Stage 1 immediately on 7F 27 35 to avoid VCM security lockout
-      add(`[STAGE 1 HALTED] Key rejected (${unlockResp.join(" | ")}). Stopping after 1 attempt to prevent VCM lockout.`);
-      add(`[STAGE 2 FALLBACK] Opening manual UDS script runner with captured seed ${formattedSeed}...`);
-      document.getElementById("capturedSeedHex").textContent = formattedSeed;
-      document.getElementById("capturedSeedBanner").classList.remove("hidden");
-      loadUdsTemplate(gen, formattedSeed, lbcIdHex);
-      toggleManualFallback(true);
+    if (joinedUnlock.includes("7F2735")) {
+      add("[KEY REJECTED] VCM returned 7F 27 35 (invalid key). Stopping after one try to avoid a lockout.");
+      add("Re-check the key for THIS seed (" + seed + "). Tap Start Pairing to get a fresh seed before trying again.");
+      cancelPairing(false);
       return;
     }
+    if (!joinedUnlock.includes(okTag))
+      throw new Error("Unexpected reply to key: " + unlockResp.join(" | "));
+    add("   VCM security unlocked (" + okTag.slice(0,2) + " " + okTag.slice(2) + ").");
 
-    add("   VCM Security Unlocked (67 02/12)!");
-    add("6. Executing Battery Pairing Routine (31 01 02 00)...");
+    add("6. Running battery pairing routine (31 01 02 00)...");
     const routineResp = await sendCmd("31 01 02 00");
-    if (!routineResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("7101"))) {
+    if (!routineResp.some(l => l.replace(/\s+/g, "").toUpperCase().includes("7101")))
       throw new Error("Pairing routine rejected: " + routineResp.join(" | "));
-    }
 
-    add("7. Clearing P3102 DTCs across VCM (797) and LBC (79B)...");
+    add("7. Clearing P3102 on VCM (797) and battery controller (79B)...");
     await sendCmd("14 FF FF FF");
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     await sendCmd("14 FF FF FF");
-    add("SUCCESS: Battery paired & P3102 cleared! Cycle car OFF for 15s, then back to READY.");
+    add("SUCCESS: battery paired and P3102 cleared. Cycle the car OFF for 15s, then back to READY.");
+    cancelPairing(false);
   } catch (e) {
     add("ERROR: " + e.message);
-    if (capturedSeedHex) {
-      const formattedSeed = capturedSeedHex.match(/.{2}/g).join(" ");
-      document.getElementById("capturedSeedHex").textContent = formattedSeed;
-      document.getElementById("capturedSeedBanner").classList.remove("hidden");
-      loadUdsTemplate(gen, formattedSeed, lbcIdHex);
-      toggleManualFallback(true);
-    }
+    cancelPairing(false);
   } finally {
-    clearInterval(tpTimer);
     await configureLbcBus();
+    savePairLog();
     isBusy = false;
   }
 }
