@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r18</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r19</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -748,12 +748,20 @@ function _hb(b){return (b&0xFF).toString(16).padStart(2,"0").toUpperCase();}
 // Manual ISO-TP multi-frame transmit for adapters that can't auto-frame.
 // Sends the write as a sequence of single 8-byte CAN frames (FF + CFs) we build ourselves.
 // Assumes ATSH/ATCRA for the target are already set. Switches the adapter to CAF0 (we supply PCI).
-async function isoTpManualWrite(payloadBytes, add) {
+async function isoTpManualWrite(payloadBytes, add, preamble) {
   const len = payloadBytes.length;
   try {
     await sendCmd("ATCAF0");   // no auto formatting - we provide the PCI byte
     await sendCmd("ATAT0");    // fixed timing (no adaptive guesswork) - restored in finally
     await sendCmd("ATST1E");   // ~120 ms per-frame wait: fast enough to stay under the car's inter-frame timeout
+    // Preamble sent immediately before the frames (e.g. (re)open the diag session + tester-present),
+    // so the session is fresh and still alive when the write arrives.
+    if (preamble) {
+      for (const c of preamble) {
+        const pr = await sendCmd(c, 2500);
+        add("   " + c + " -> " + (pr.join(" ") || "(none)"));
+      }
+    }
     if (len <= 7) {
       const sf = _hb(len) + payloadBytes.map(_hb).join("");
       return await sendCmd(sf, 4000);
@@ -827,7 +835,7 @@ async function writePairing() {
 
     if (joined === "" || joined.includes("?") || joined.includes("BUFFERFULL")) {
       add("   Adapter refused auto multi-frame. Falling back to manual 8-byte frames...");
-      resp = await isoTpManualWrite(payloadBytes, add);
+      resp = await isoTpManualWrite(payloadBytes, add, ["02 10 C0", "02 3E 00"]);
       add("   manual reply: " + (resp.join(" | ") || "(nothing)"));
       joined = resp.join("").replace(/\s+/g, "").toUpperCase();
       if (joined === "" || joined.includes("?") || joined.includes("NODATA")) {
@@ -836,12 +844,16 @@ async function writePairing() {
     }
     if (joined.includes("7F3B")) {
       const p = joined.indexOf("7F3B"); const nrc = joined.slice(p + 4, p + 6);
-      const why = nrc === "12" ? "record 1F not supported by this VCM" :
-                  nrc === "13" ? "message length/format" :
-                  nrc === "22" ? "conditions not correct (try car fully ON/READY)" :
+      if (nrc === "22") {
+        throw new Error("Good news: the VCM ACCEPTS the 3B 1F command (7F 3B 22 = conditions not correct, not an unknown command). It just wants the car in the right state. Put the car fully in READY (foot on brake, press the power button until READY shows on the dash), keep it in READY, and tap Write again. If it still says 22, tell me and I'll adjust the sequence.");
+      }
+      if (nrc === "12") {
+        throw new Error("7F 3B 12 = command not allowed in the current session (the diag session timed out before the write). This build now re-opens the session right before writing - put the car in READY and try once more. If it keeps saying 12, tell me.");
+      }
+      const why = nrc === "13" ? "message length/format" :
                   nrc === "31" ? "request out of range" :
-                  nrc === "33" ? "security access needed" : "see NRC";
-      throw new Error("VCM received the full write but refused it (7F 3B " + nrc + " = " + why + "). The framing works now; this VCM just uses a different pairing command than 3B 1F. Pair this car in LeafSpy for today and send me this log - I need to see what command LeafSpy uses for this VCM.");
+                  nrc === "33" ? "security access needed" : "see NRC " + nrc;
+      throw new Error("VCM refused the write (7F 3B " + nrc + " = " + why + "). The framing works; send me this log.");
     }
     if (!joined.includes("7B1F")) {
       throw new Error("No clear positive response (expected 7B 1F): " + resp.join(" | "));
