@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r28</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r29</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -795,12 +795,11 @@ async function captureBus() {
   document.getElementById("pairLog").textContent = "[CAPTURE] Listening to the whole bus for ~20s. POWER-CYCLE THE CAR NOW (off, then back to READY) so the ID handshake happens during capture.";
   savePairLog();
   try {
-    await sendCmd("ATH1");    // show CAN IDs on each frame
-    await sendCmd("ATCAF0");  // raw frames, no auto-format
-    await sendCmd("ATCRA");   // RESET the receive filter (prior reads left it pinned to one ID) so we see the whole bus
-    await sendCmd("ATAR");    // automatic receive address
+    await sendCmd("ATH1");         // show CAN IDs on each frame
+    await sendCmd("ATCAF0");       // raw frames, no auto-format
+    await sendCmd("ATCRA 7BB");    // ONLY the battery controller's responses - tiny slice of the bus, avoids BUFFER FULL
     monBuf = ""; monitoring = true;
-    await transport.write("ATMA\r");   // Monitor All - streams every frame until stopped
+    await transport.write("ATMA\r");   // Monitor (filtered to 7BB) until stopped
     await new Promise(r => setTimeout(r, WINDOW));
     monitoring = false;
     await transport.write("\r");       // any char stops ATMA
@@ -820,14 +819,16 @@ async function captureBus() {
       if (!data.length) continue;
       total++;
       const a = decodeAscii(data.join(""));
-      const printable = (a.match(/[\x20-\x7E]{4,}/g) || []).map(t => t.trim()).filter(Boolean).join(" ");
-      if (printable && !/^[.\s]+$/.test(printable)) {
-        const key = id + "|" + printable;
-        if (!seen.has(key)) { seen.add(key); add("  " + id + ": " + data.join(" ") + "   TEXT: " + printable); withText++; }
+      const printable = (a.match(/[\x20-\x7E]{3,}/g) || []).map(t => t.trim()).filter(Boolean).join(" ");
+      const key = id + "|" + data.join("");
+      if (!seen.has(key)) {
+        seen.add(key);
+        add("  " + id + ": " + data.join(" ") + (printable ? ("   TEXT: " + printable) : ""));
+        if (printable) withText++;
       }
     }
-    add("Capture done. " + total + " frames seen, " + withText + " carrying text" + (bufferFull ? " (adapter hit BUFFER FULL - bus too busy; capture again and power-cycle right as it starts)." : ".") + " Copy/screenshot and send it.");
-    if (!total) add("Nothing captured - make sure you power-cycle the car during the 20s window, with the pack + bridge in.");
+    add("Capture done (battery responses only). " + total + " unique 7BB frame(s), " + withText + " with text." + (bufferFull ? " Still hit BUFFER FULL." : "") + " Copy/screenshot and send it.");
+    if (!total) add("No 7BB responses during the window - the VCM may not query the battery ID at power-up on this setup. Then the pack seller is the definitive source for the ID.");
   } catch (e) {
     monitoring = false;
     add("Capture error: " + e.message);
