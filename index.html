@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r25</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r26</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -751,8 +751,17 @@ async function readBatteryId() {
     const descr = decodeFrom(assembleIsoTp(r83, "7BB"), 0x83);
     const raw = document.getElementById("idRaw");
     raw.classList.remove("hidden");
-    raw.innerHTML = "Serial (21 84): <b>" + (serial || "(none)") + "</b><br>Version (21 83): " + (descr || "(none)") +
-      "<br><span style='opacity:.7'>raw 84: " + (r84.join(" | ") || "no data") + "</span>";
+    const b83x = assembleIsoTp(r83, "7BB"), b84x = assembleIsoTp(r84, "7BB");
+    const d83 = (b83x[0] === 0x61 ? b83x.slice(2) : b83x);
+    const d84 = (b84x[0] === 0x61 ? b84x.slice(2) : b84x);
+    const _hex = a => a.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+    const _asc = a => decodeAscii(a.map(b => b.toString(16).padStart(2, "0")).join(""));
+    const _trim = a => { let n = a.length; while (n > 0 && (a[n-1] === 0x20 || a[n-1] === 0xFF || a[n-1] === 0x00)) n--; return a.slice(0, n); };
+    const t83 = _trim(d83), t84 = _trim(d84);
+    raw.innerHTML =
+      "Version (21 83): <b>" + (_asc(t83) || "(none)") + "</b> &mdash; " + t83.length + " bytes [" + _hex(t83) + "]" +
+      "<br>Serial (21 84): <b>" + (serial || "(none)") + "</b> &mdash; " + t84.length + " bytes [" + _hex(t84) + "]" +
+      "<br><span style='opacity:.6'>raw 83: " + (r83.join(" | ") || "-") + "<br>raw 84: " + (r84.join(" | ") || "-") + "</span>";
     const token = (serial.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length)[0] || "";
     if (token) {
       document.getElementById("idInput").value = token;
