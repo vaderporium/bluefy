@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-28 r21</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r22</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -116,6 +116,7 @@
           </select>
           <button id="btnReadId" onclick="readBatteryId()" disabled>Read battery ID</button>
           <button id="btnProbe" onclick="probeVcm()" disabled>Probe VCM</button>
+          <button id="btnScanIds" onclick="scanVcmIds()" disabled>Scan IDs</button>
         </div>
 
         <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
@@ -276,7 +277,7 @@ function switchTab(name, btn) {
 function setConnectedUi(connected, label) {
   document.getElementById("connStatus").textContent = "Status: " + label;
   document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
-  ["btnReadId","btnProbe","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+  ["btnReadId","btnProbe","btnScanIds","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !connected;
   });
@@ -736,6 +737,44 @@ async function readBatteryId() {
     }
   } catch (e) {
     add("ERROR reading ID: " + e.message);
+  } finally {
+    await configureLbcBus();
+    savePairLog();
+    isBusy = false;
+    stopPairBusy();
+  }
+}
+
+async function scanVcmIds() {
+  if (!transport) return;
+  startPairBusy();
+  if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
+  const add = appendPairLog;
+  document.getElementById("pairLog").textContent = "[ID SWEEP] Reading 21 80..21 8F on battery (79B) and VCM (797). Read-only - nothing is written.";
+  savePairLog();
+  const ecus = [["Battery controller (79B)", "79B", "7BB"], ["VCM (797)", "797", "79A"]];
+  try {
+    for (const [name, tx, rx] of ecus) {
+      add("== " + name + " ==");
+      await sendCmd("ATSH " + tx);
+      await sendCmd("ATCRA " + rx);
+      await sendCmd("ATCAF0");
+      for (let g = 0x80; g <= 0x8F; g++) {
+        const gg = g.toString(16).toUpperCase().padStart(2, "0");
+        let r;
+        try { r = await sendCmd(udsReq("21" + gg), 3000); } catch (e) { add("  21 " + gg + " -> timeout"); continue; }
+        const bytes = assembleIsoTp(r, rx);
+        if (!bytes.length) { add("  21 " + gg + " -> (no data)"); continue; }
+        if (bytes[0] === 0x7F) { add("  21 " + gg + " -> rejected 7F " + (bytes[2] !== undefined ? bytes[2].toString(16).padStart(2, "0").toUpperCase() : "?")); continue; }
+        const hex = bytes.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+        const ascii = decodeAscii(bytes.map(b => b.toString(16).padStart(2, "0")).join(""));
+        const printable = (ascii.match(/[\x20-\x7E]{4,}/g) || []).map(t => t.trim()).filter(Boolean).join(" | ");
+        add("  21 " + gg + " -> " + hex + (printable ? ("   TEXT: " + printable) : ""));
+      }
+    }
+    add("Sweep done. Tap Save log to phone and send it - I'll pick out the ID the VCM wants.");
+  } catch (e) {
+    add("Sweep error: " + e.message);
   } finally {
     await configureLbcBus();
     savePairLog();
