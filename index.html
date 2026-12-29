@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r22</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r23</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -147,7 +147,8 @@
 
         <div class="log-box" id="pairLog">Ready. Put the car in ON mode (not READY), connect the adapter (or the simulator), read the battery ID, then tap Write ID.</div>
         <div class="row" style="margin-top:8px;">
-          <button class="outline" onclick="downloadPairLog()">Save log to phone</button>
+          <button class="outline" onclick="downloadPairLog()">Share log</button>
+          <button class="outline" onclick="copyPairLog()">Copy log</button>
         </div>
       </div>
 
@@ -681,15 +682,41 @@ function savePairLog() {
 function restorePairLog() {
   try { const t = localStorage.getItem("bluefyPairLog"); if (t) document.getElementById("pairLog").textContent = t; } catch (_) {}
 }
-function downloadPairLog() {
+async function copyPairLog() {
   const txt = document.getElementById("pairLog").textContent || "";
-  const blob = new Blob([txt], { type: "text/plain" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "bluefy-pairing-log-" + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".txt";
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  try {
+    await navigator.clipboard.writeText(txt);
+    alert("Log copied. Paste it to Claude.");
+    return;
+  } catch (_) {}
+  // Fallback: select the log box so the user can long-press > Copy
+  try {
+    const el = document.getElementById("pairLog");
+    const range = document.createRange(); range.selectNodeContents(el);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    document.execCommand && document.execCommand("copy");
+    alert("Log selected and copied. If nothing pasted, long-press the log box and tap Copy.");
+  } catch (e) { alert("Couldn't copy automatically - long-press the log box and tap Copy."); }
+}
+
+async function downloadPairLog() {
+  const txt = document.getElementById("pairLog").textContent || "";
+  // 1) iOS/Android native share sheet (most reliable in the Bluefy webview)
+  if (navigator.share) {
+    try { await navigator.share({ title: "Bluefy pairing log", text: txt }); return; } catch (_) { /* cancelled or unsupported */ }
+  }
+  // 2) Clipboard
+  try { await navigator.clipboard.writeText(txt); alert("Share sheet unavailable - log copied to clipboard instead. Paste it to Claude."); return; } catch (_) {}
+  // 3) Last resort: file download
+  try {
+    const blob = new Blob([txt], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "bluefy-pairing-log.txt";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  } catch (e) { alert("Couldn't share or save the log - use the Copy log button and paste it."); }
 }
 
 // Decode printable ASCII from a hex string (the bytes after the 61 83 service echo).
