@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r31</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r32</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -125,10 +125,10 @@
         <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
 
         <div class="row" style="margin-bottom:8px;">
-          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" oninput="syncIdIntoScript()" placeholder="Battery ID / serial, e.g. 230SM1153D001061" />
+          <input id="idInput" class="key-input" spellcheck="false" autocapitalize="characters" autocomplete="off" oninput="syncIdIntoScript()" placeholder="8-character battery ID, e.g. BC110298" />
           <button class="green" id="btnWriteId" onclick="writePairing()" disabled>Write ID &amp; Clear P3102</button>
         </div>
-        <div class="note" style="margin-top:0;">Enter the ID exactly as shown on the pack / in LeafSpy's ECU Versions screen. A wrong ID just fails to clear P3102 &mdash; it cannot lock the car (no security step is involved).</div>
+        <div class="note" style="margin-top:0;">Tap <b>Read battery ID</b> to fill this in from the pack. It is always 8 characters - not the long 16-character serial. A wrong ID just fails to clear P3102 &mdash; it cannot lock the car (no security step is involved).</div>
         <div id="pairBusy" class="hidden" style="margin-top:8px;font-size:13px;color:var(--accent);font-weight:700;">&#9203; Working&hellip; <span id="pairBusySecs">0</span>s</div>
 
         <details id="advancedBox" style="margin-top:8px;">
@@ -377,6 +377,8 @@ async function connectBleElm() {
 function connectSimulator(simMode = "auto_ok") {
   let activeHeader = "79B";
   let fcHeader = "";
+  let simVcmId = "E1234567";                 // old pack, until pairing succeeds
+  const asc = t => [...t].map(c => c.charCodeAt(0));
   // 3-byte DTCs per module (P3102 on VCM + LBC until pairing succeeds)
   let dtcs = { "797": ["310200", "D00087", "0AA61A", "31E700", "319387", "31D413"], "79B": ["33ED00"], "740": ["D00000", "C1A600"], "745": [], "784": ["D00000"] };
   const simRx = (tx) => (ECUS.find(e => e.tx === tx) || {}).rx;
@@ -450,9 +452,10 @@ function connectSimulator(simMode = "auto_ok") {
         }
         if (svc === "2184") {
           const p = [0x61, 0x84];
-          for (const ch of "BC110298") p.push(ch.charCodeAt(0));
+          for (const ch of "230SM0000D000001") p.push(ch.charCodeAt(0));
           return onIncomingText(encodeIsoTp("7BB", p));
         }
+        if (svc === "2190") return onIncomingText(encodeIsoTp("7BB", [0x61, 0x90].concat(asc("BC110298"))));
         if (svc === "2183") {
           const idp = [0x61, 0x83];
           for (const ch of "48kWhTB") idp.push(ch.charCodeAt(0));
@@ -462,11 +465,13 @@ function connectSimulator(simMode = "auto_ok") {
 
       if (activeHeader === "797") {
         if (svc === "3E00") return onIncomingText("79A027E00\r\r>");
+        if (svc === "22125C") return onIncomingText(encodeIsoTp("79A", [0x62, 0x12, 0x5C].concat(asc(simVcmId))));
         if (svc.startsWith("3B1F")) {
           // reject-test mode: refuse the write so the failure path can be tried indoors
           if (simMode === "stage1_reject") return onIncomingText("79A037F3B31\r\r>");
           const idBytes = svc.slice(4);
-          if (idBytes.length >= 12) {   // at least 6 ASCII chars written
+          if (idBytes.length === 16) {   // exactly 8 ASCII chars
+            simVcmId = decodeAscii(idBytes);
             dtcs["797"] = dtcs["797"].filter(d => !d.startsWith("3102"));
             return onIncomingText("79A027B1F\r\r>");
           }
@@ -735,52 +740,65 @@ function decodeAscii(hex) {
   return out;
 }
 
+// Pairing IDs (8 ASCII characters), found on a real 2015 AZE0 and matched against a known ID:
+//   battery controller 79B: 21 90      VCM 797: 22 12 5C (the ID it is currently paired to)
+// Returns "" for an ID that could not be read or isn't 8 letters/digits.
+async function readPairingId(which) {
+  const [tx, rx, req] = which === "vcm" ? ["797", "79A", "22125C"] : ["79B", "7BB", "2190"];
+  for (const c of ["ATSH " + tx, "ATCRA " + rx, "ATFCSH " + tx, "ATFCSD 30 00 00", "ATFCSM 1", "ATCAF0"]) await sendCmd(c);
+  const echo = _hb(parseInt(req.slice(0, 2), 16) + 0x40) + req.slice(2);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let r;
+    try { r = await sendCmd(udsReq(req), 6000); } catch (_) { continue; }
+    const hex = assembleIsoTp(r, rx).map(_hb).join("");
+    if (!hex.startsWith(echo)) continue;
+    const id = decodeAscii(hex.slice(echo.length)).slice(0, 8);
+    if (/^[A-Z0-9]{8}$/.test(id)) return id;
+  }
+  return "";
+}
+
 async function readBatteryId() {
   if (!transport) return;
   startPairBusy();
   if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
   const add = appendPairLog;
-  document.getElementById("pairLog").textContent = "[READ ID] Reading battery serial (79B -> 21 84)...";
+  document.getElementById("pairLog").textContent = "[READ ID] Reading the battery's ID and the ID stored in the VCM...";
   savePairLog();
-  const decodeFrom = (bytes, sid) => {
-    if (!bytes || bytes.length < 2 || bytes[0] !== 0x61 || bytes[1] !== sid) return "";
-    return decodeAscii(bytes.slice(2).map(b => b.toString(16).padStart(2, "0")).join("")).replace(/\.+$/, "").trim();
-  };
+  document.getElementById("idInput").value = "";
+  document.getElementById("idRaw").classList.add("hidden");
   try {
-    await sendCmd("ATSH 79B");
-    await sendCmd("ATCRA 7BB");
-    await sendCmd("ATCAF0");
-    const r84 = await sendCmd(udsReq("2184"), 6000);     // battery SERIAL number (what LeafSpy shows as the ID)
-    const serial = decodeFrom(assembleIsoTp(r84, "7BB"), 0x84);
-    const r83 = await sendCmd(udsReq("2183"), 6000);     // version / capacity descriptor (reference only)
-    const descr = decodeFrom(assembleIsoTp(r83, "7BB"), 0x83);
+    const batt = await readPairingId("battery");
+    const vcm = await readPairingId("vcm");
+    // Reference only: pack version text and long serial. Neither is the pairing ID.
+    const text = async g => {
+      try {
+        const b = assembleIsoTp(await sendCmd(udsReq("21" + g), 6000), "7BB");
+        if (b[0] !== 0x61 || b[1] !== parseInt(g, 16)) return "";
+        return (decodeAscii(b.slice(2).map(_hb).join("")).match(/[A-Za-z0-9]{4,}/) || [""])[0];
+      } catch (_) { return ""; }
+    };
+    for (const c of ["ATSH 79B", "ATCRA 7BB", "ATFCSH 79B"]) await sendCmd(c);
+    const descr = await text("83"), serial = await text("84");
+    const state = batt && vcm ? (batt === vcm ? "MATCH - this pack is paired" : "DIFFERENT - this pack is not paired yet") : "couldn't compare";
     const raw = document.getElementById("idRaw");
     raw.classList.remove("hidden");
-    const b83x = assembleIsoTp(r83, "7BB"), b84x = assembleIsoTp(r84, "7BB");
-    const d83 = (b83x[0] === 0x61 ? b83x.slice(2) : b83x);
-    const d84 = (b84x[0] === 0x61 ? b84x.slice(2) : b84x);
-    const _hex = a => a.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
-    const _asc = a => decodeAscii(a.map(b => b.toString(16).padStart(2, "0")).join(""));
-    const _trim = a => { let n = a.length; while (n > 0 && (a[n-1] === 0x20 || a[n-1] === 0xFF || a[n-1] === 0x00)) n--; return a.slice(0, n); };
-    const t83 = _trim(d83), t84 = _trim(d84);
-    raw.innerHTML =
-      "Version (21 83): <b>" + (_asc(t83) || "(none)") + "</b> &mdash; " + t83.length + " bytes [" + _hex(t83) + "]" +
-      "<br>Serial (21 84): <b>" + (serial || "(none)") + "</b> &mdash; " + t84.length + " bytes [" + _hex(t84) + "]" +
-      "<br><span style='opacity:.6'>raw 83: " + (r83.join(" | ") || "-") + "<br>raw 84: " + (r84.join(" | ") || "-") + "</span>";
-    const token = (serial.match(/[A-Z0-9]{4,}/g) || []).sort((a, b) => b.length - a.length)[0] || "";
-    if (token) {
-      document.getElementById("idInput").value = token;
+    raw.innerHTML = "Battery ID: <b>" + (batt || "(not read)") + "</b><br>VCM ID: <b>" + (vcm || "(not read)") + "</b><br><b>" + state + "</b>" +
+      "<br><span style='opacity:.6'>Pack version: " + (descr || "-") + " &middot; long serial (not the pairing ID): " + (serial || "-") + "</span>";
+    add("Battery ID (21 90): " + (batt || "not read"));
+    add("VCM ID (22 12 5C): " + (vcm || "not read"));
+    add(state);
+    if (batt) {
+      document.getElementById("idInput").value = batt;
       syncIdIntoScript();
-      add("Read the battery serial: " + token);
-      add("Check it matches the pack / LeafSpy ECU Versions before you Write. If pairing doesn't clear, the ID may be a specific part of this - tell me and I'll adjust.");
+      if (vcm && vcm !== batt) add("Keep a note of the old VCM ID: " + vcm + ". Tap Write ID & Clear P3102 to pair this pack.");
     } else {
-      add("Couldn't read the serial (21 84). Car must be ON (not just accessory); some packs need it.");
-      add("Type the ID by hand from the pack label or LeafSpy ECU Versions, then tap Write ID.");
+      add("Couldn't read the battery ID. Check the car is ON, then try again. You can also type the 8 characters from LeafSpy's ECU Versions screen (the B= value).");
     }
   } catch (e) {
     add("ERROR reading ID: " + e.message);
   } finally {
-    await configureLbcBus();
+    try { await configureLbcBus(); } catch (_) {}
     savePairLog();
     isBusy = false;
     stopPairBusy();
@@ -1066,7 +1084,7 @@ async function isoTpManualWrite(payloadBytes, add, preamble) {
     let seq = 1, off = 6, last = [], sinceFc = 0;
     while (off < len) {
       const chunk = payloadBytes.slice(off, off + 7);
-      const cf = _hb(0x20 | (seq & 0x0F)) + chunk.map(_hb).join("");
+      const cf = (_hb(0x20 | (seq & 0x0F)) + chunk.map(_hb).join("")).padEnd(16, "0");   // pad to 8 bytes, as Dala's tool does
       const isLast = (off + 7) >= len;
       add("   CF" + seq + " -> " + cf.replace(/(..)/g, "$1 ").trim());
       last = await sendCmd(cf, isLast ? 4000 : 1500);
@@ -1084,8 +1102,8 @@ async function isoTpManualWrite(payloadBytes, add, preamble) {
 async function writePairing() {
   if (!transport) return;
   const id = (document.getElementById("idInput").value || "").trim().toUpperCase();
-  if (!/^[A-Z0-9]{6,24}$/.test(id)) {
-    alert("Enter the battery ID / serial first (letters and digits, e.g. 230SM1153D001061).");
+  if (!/^[A-Z0-9]{8}$/.test(id)) {
+    alert("The battery ID must be exactly 8 letters/digits. Tap Read battery ID to fill it in.");
     return;
   }
   const idHex = Array.from(id).map(c => c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()).join(" ");
@@ -1095,6 +1113,11 @@ async function writePairing() {
   document.getElementById("pairLog").textContent = `[PAIR] Writing battery ID "${id}" to the VCM...`;
   savePairLog();
   try {
+    const before = await readPairingId("vcm");
+    add("0. VCM is currently paired to: " + (before || "(couldn't read)") + (before && before !== id ? " - keep a note of this" : ""));
+    const already = before === id;
+    if (already) add("   Already paired to this ID, so nothing needs writing.");
+    if (!already) {
     add("1. Targeting VCM (797 -> 79A), flow control + long messages...");
     await sendCmd("ATSH 797");
     await sendCmd("ATCRA 79A");
@@ -1122,10 +1145,10 @@ async function writePairing() {
     if (joined.includes("7F3B")) {
       const p = joined.indexOf("7F3B"); const nrc = joined.slice(p + 4, p + 6);
       if (nrc === "22") {
-        throw new Error("VCM recognizes the command but refused it: 7F 3B 22 = conditions not correct. First make sure the car is fully in READY (HV contactors closed), then retry. If it still says 22: this is now Dala's exact cold sequence, and per his own docs it only works for SAME-capacity direct swaps - not a 24 kWh car taking a non-standard pack. The VCM is likely rejecting this pack's ID as incompatible.");
+        throw new Error("VCM refused the write: 7F 3B 22 = conditions not correct. The ID was not changed. Try once with the car ON and once in READY; if it still refuses, pair with LeafSpy and send me this log.");
       }
       if (nrc === "12") {
-        throw new Error("7F 3B 12 = this VCM won't accept the 3B 1F write in its current state. This is Dala's exact cold method (no session). Combined with the 7F 3B 22 seen earlier, the VCM knows the command but won't pair THIS pack - consistent with Dala's note that it's for same-capacity swaps only, not upgrades. Use LeafSpy for this car today.");
+        throw new Error("VCM refused the write: 7F 3B 12 = not supported right now. The ID was not changed. Pair with LeafSpy and send me this log.");
       }
       const why = nrc === "13" ? "message length/format" :
                   nrc === "31" ? "request out of range" :
@@ -1136,14 +1159,20 @@ async function writePairing() {
       throw new Error("No clear positive response (expected 7B 1F): " + resp.join(" | "));
     }
     add("   VCM accepted the battery ID (7B 1F).");
+    const after = await readPairingId("vcm");
+    if (after && after !== id) throw new Error("The VCM accepted the write but still reports " + after + " instead of " + id + ". Codes were not cleared. Send me this log.");
+    add(after ? "   Checked: VCM now reports " + after + "." : "   Couldn't read the VCM ID back - confirm with Read battery ID.");
+    }
 
     add("3. Clearing P3102 on VCM (797) and battery controller (79B)...");
+    await sendCmd("ATSH 797");
+    await sendCmd("ATCRA 79A");
     await sendCmd("ATCAF1");
     await sendCmd("14 FF FF FF");
     await sendCmd("ATSH 79B");
     await sendCmd("ATCRA 7BB");
     await sendCmd("14 FF FF FF");
-    add("SUCCESS: battery ID written and P3102 cleared. It should clear immediately; re-read DTCs to confirm. (Capacity change still needs the CAN bridge.)");
+    add("SUCCESS: " + (already ? "already paired" : "battery ID written") + ", clear-codes sent. Restart the car and re-read DTCs to confirm P3102 is gone.");
   } catch (e) {
     add("ERROR: " + e.message);
   } finally {
