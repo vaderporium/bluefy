@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r24</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r25</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -778,37 +778,39 @@ async function scanVcmDids() {
   startPairBusy();
   if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
   const add = appendPairLog;
-  document.getElementById("pairLog").textContent = "[DID SWEEP] Service 22 on VCM (797), F100..F1FF. Read-only; logging hits only...";
+  document.getElementById("pairLog").textContent = "[DID SWEEP] Service 22, F100..F1FF, on VCM (797) and battery controller (79B). Read-only; logging hits only...";
   savePairLog();
+  const ecus = [["VCM (797)", "797", "79A"], ["Battery controller (79B)", "79B", "7BB"]];
   try {
-    await sendCmd("ATSH 797");
-    await sendCmd("ATCRA 79A");
-    await sendCmd("ATCAF0");
-    let found = 0, unsupported = 0;
-    for (let d = 0xF100; d <= 0xF1FF; d++) {
-      const hi = (d >> 8).toString(16).padStart(2, "0").toUpperCase();
-      const lo = (d & 0xFF).toString(16).padStart(2, "0").toUpperCase();
-      let r;
-      try { r = await sendCmd("03 22 " + hi + " " + lo, 1500); } catch (e) { continue; }
-      const bytes = assembleIsoTp(r, "79A");
-      if (!bytes.length) continue;
-      if (bytes[0] === 0x7F) {
-        const nrc = bytes[2];
-        if (nrc === 0x11) { // serviceNotSupported
-          if (++unsupported >= 4) { add("Service 22 isn't supported by this VCM (7F 22 11). Stopping - the 21-group reads are all it answers."); break; }
+    for (const [name, tx, rx] of ecus) {
+      add("== " + name + " ==");
+      await sendCmd("ATSH " + tx);
+      await sendCmd("ATCRA " + rx);
+      await sendCmd("ATCAF0");
+      let found = 0, unsupported = 0;
+      for (let d = 0xF100; d <= 0xF1FF; d++) {
+        const hi = (d >> 8).toString(16).padStart(2, "0").toUpperCase();
+        const lo = (d & 0xFF).toString(16).padStart(2, "0").toUpperCase();
+        let r;
+        try { r = await sendCmd("03 22 " + hi + " " + lo, 1500); } catch (e) { continue; }
+        const bytes = assembleIsoTp(r, rx);
+        if (!bytes.length) continue;
+        if (bytes[0] === 0x7F) {
+          if (bytes[2] === 0x11 && ++unsupported >= 4) { add("  (service 22 not supported here - skipping)"); break; }
+          continue;
         }
-        continue; // 0x31 out-of-range etc: skip silently
+        if (bytes[0] === 0x62) {
+          const data = bytes.slice(3);
+          const hex = data.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+          const ascii = decodeAscii(data.map(b => b.toString(16).padStart(2, "0")).join(""));
+          const printable = (ascii.match(/[\x20-\x7E]{3,}/g) || []).map(t => t.trim()).filter(Boolean).join(" | ");
+          add("  DID " + hi + lo + " -> " + (hex || "(empty)") + (printable ? ("   TEXT: " + printable) : ""));
+          found++;
+        }
       }
-      if (bytes[0] === 0x62) {
-        const data = bytes.slice(3);
-        const hex = data.map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
-        const ascii = decodeAscii(data.map(b => b.toString(16).padStart(2, "0")).join(""));
-        const printable = (ascii.match(/[\x20-\x7E]{3,}/g) || []).map(t => t.trim()).filter(Boolean).join(" | ");
-        add("  DID " + hi + lo + " -> " + (hex || "(empty)") + (printable ? ("   TEXT: " + printable) : ""));
-        found++;
-      }
+      add("  " + name + ": " + found + " identifier(s).");
     }
-    add("DID sweep done. Found " + found + " identifier(s). Copy log (or screenshot) and send it.");
+    add("DID sweep done. Copy log (or screenshot) and send it - I'm hunting for an 8-character ID.");
   } catch (e) {
     add("DID sweep error: " + e.message);
   } finally {
