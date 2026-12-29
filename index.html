@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r30</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r31</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -901,7 +901,8 @@ function matchPairingId(data, target) {
 }
 
 // Read-only search for the request that returns the 8-character pairing ID on each ECU.
-// The write is 3B 1F, so its read counterpart 21 1F is tried first, then the rest of service 21, then 1A.
+// VCM: service 22 DIDs 10xx-13xx first (OVMS reads the charge counts there, at 1203/1205), then 21 and 1A.
+// Battery controller: service 21 and 1A first, then the same service 22 range.
 async function findPairingId() {
   if (!transport) return;
   const target = document.getElementById("idInput").value.trim().toUpperCase();
@@ -911,33 +912,39 @@ async function findPairingId() {
   const add = appendPairLog;
   document.getElementById("pairLog").textContent = "[FIND ID] Looking for " + target + " on the VCM (797) and battery controller (79B). Read-only - can take several minutes, keep the screen on.";
   savePairLog();
-  const reqs = [[0x21, 0x1F]];
-  for (let g = 0; g <= 0xFF; g++) if (g !== 0x1F) reqs.push([0x21, g]);
-  for (let g = 0x80; g <= 0xFF; g++) reqs.push([0x1A, g]);
+  const short = [], dids = ["221203", "221205"];
+  for (let g = 0; g <= 0xFF; g++) short.push("21" + _hb(g));
+  for (let g = 0x80; g <= 0xFF; g++) short.push("1A" + _hb(g));
+  for (const hi of [0x12, 0x11, 0x10, 0x13]) for (let lo = 0; lo <= 0xFF; lo++) {
+    const q = "22" + _hb(hi) + _hb(lo);
+    if (!dids.includes(q)) dids.push(q);
+  }
   try {
-    for (const [name, tx, rx] of [["VCM (797)", "797", "79A"], ["Battery controller (79B)", "79B", "7BB"]]) {
+    for (const [name, tx, rx, reqs] of [["VCM (797)", "797", "79A", dids.concat(short)], ["Battery controller (79B)", "79B", "7BB", short.concat(dids)]]) {
       add("== " + name + " ==");
       for (const c of ["ATSH " + tx, "ATCRA " + rx, "ATFCSH " + tx, "ATFCSD 30 00 00", "ATFCSM 1", "ATCAF0"]) await sendCmd(c);
       let hit = "", answered = 0, timeouts = 0;
-      const unsupported = {};
-      for (const [sid, g] of reqs) {
-        if (unsupported[sid] >= 4) continue;
-        const label = _hb(sid) + " " + _hb(g);
+      const unsupported = {}, works = {};
+      let n = 0;
+      for (const q of reqs) {
+        if (++n % 200 === 0) add("  ... " + n + " of " + reqs.length + " checked");
+        const sid = q.slice(0, 2);
+        if (!works[sid] && unsupported[sid] >= 4) continue;
+        const label = q.match(/../g).join(" ");
         let r;
-        try { r = await sendCmd(udsReq(_hb(sid) + _hb(g)), 3000); timeouts = 0; }
+        try { r = await sendCmd(udsReq(q), 3000); timeouts = 0; }
         catch (e) { add("  " + label + " -> timeout"); if (++timeouts >= 5) throw new Error("adapter stopped answering"); continue; }
         const bytes = assembleIsoTp(r, rx);
-        if (bytes[0] === 0x7F) {
-          if (bytes[2] === 0x11) unsupported[sid] = (unsupported[sid] || 0) + 1;
-          if (g === 0x1F && sid === 0x21) add("  21 1F -> rejected 7F " + _hb(bytes[2]));
-          continue;
-        }
-        if (bytes[0] !== sid + 0x40 || bytes[1] !== g) continue;
+        if (bytes[0] === 0x7F) { if (bytes[2] === 0x11) unsupported[sid] = (unsupported[sid] || 0) + 1; continue; }
+        const echo = _hb(parseInt(sid, 16) + 0x40) + q.slice(2);
+        if (bytes.slice(0, q.length / 2).map(_hb).join("") !== echo) continue;
+        works[sid] = true;
         answered++;
-        const data = bytes.slice(2);
+        const data = bytes.slice(q.length / 2);
         const where = matchPairingId(data, target);
-        const txt = (decodeAscii(data.map(_hb).join("")).match(/[A-Z0-9]{8,}/g) || []).join(" | ");
-        if (where || txt || (sid === 0x21 && g === 0x1F)) add("  " + label + " -> " + data.map(_hb).join(" ") + (txt ? "   TEXT: " + txt : ""));
+        const txt = (decodeAscii(data.map(_hb).join("")).match(/[A-Z0-9]{6,}/g) || []).join(" | ");
+        const shown = data.length > 40 ? data.slice(0, 40).map(_hb).join(" ") + " ... (" + data.length + " bytes)" : data.map(_hb).join(" ");
+        add("  " + label + " -> " + shown + (txt ? "   TEXT: " + txt : ""));
         if (where) { hit = label; add("  *** FOUND " + target + " with " + label + " (" + where + ") ***"); break; }
       }
       if (!hit) add("  Not found here. " + answered + " request(s) answered.");
