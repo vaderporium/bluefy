@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r26</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r27</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -118,6 +118,7 @@
           <button id="btnProbe" onclick="probeVcm()" disabled>Probe VCM</button>
           <button id="btnScanIds" onclick="scanVcmIds()" disabled>Scan IDs</button>
           <button id="btnScanDids" onclick="scanVcmDids()" disabled>Scan DIDs (22)</button>
+          <button id="btnCapture" onclick="captureBus()" disabled>Capture bus</button>
         </div>
 
         <div id="idRaw" class="note hidden" style="margin-top:0;"></div>
@@ -207,6 +208,8 @@
 let transport = null;
 let rxBuffer = "";
 let cmdResolve = null;
+let monitoring = false;
+let monBuf = "";
 let pollTimer = null;
 let isBusy = false;
 let isRecording = false;
@@ -279,7 +282,7 @@ function switchTab(name, btn) {
 function setConnectedUi(connected, label) {
   document.getElementById("connStatus").textContent = "Status: " + label;
   document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
-  ["btnReadId","btnProbe","btnScanIds","btnScanDids","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+  ["btnReadId","btnProbe","btnScanIds","btnScanDids","btnCapture","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !connected;
   });
@@ -486,6 +489,7 @@ let _simBaseMv = 3985;
 function baseMv() { _simBaseMv += (Math.random()-0.5)*3; return _simBaseMv; }
 
 function onIncomingText(chunk) {
+  if (monitoring) { monBuf += chunk; return; }
   rxBuffer += chunk;
   if (rxBuffer.includes(">")) {
     const lines = rxBuffer.replace(/>/g, "").split(/[\r\n]+/).map(s => s.trim()).filter(s => s && s !== "SEARCHING...");
@@ -774,6 +778,57 @@ async function readBatteryId() {
     }
   } catch (e) {
     add("ERROR reading ID: " + e.message);
+  } finally {
+    await configureLbcBus();
+    savePairLog();
+    isBusy = false;
+    stopPairBusy();
+  }
+}
+
+async function captureBus() {
+  if (!transport) return;
+  startPairBusy();
+  if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
+  const add = appendPairLog;
+  const WINDOW = 20000;
+  document.getElementById("pairLog").textContent = "[CAPTURE] Listening to the whole bus for ~20s. POWER-CYCLE THE CAR NOW (off, then back to READY) so the ID handshake happens during capture.";
+  savePairLog();
+  try {
+    await sendCmd("ATH1");    // show CAN IDs on each frame
+    await sendCmd("ATCAF0");  // raw frames, no auto-format
+    monBuf = ""; monitoring = true;
+    await transport.write("ATMA\r");   // Monitor All - streams every frame until stopped
+    await new Promise(r => setTimeout(r, WINDOW));
+    monitoring = false;
+    await transport.write("\r");       // any char stops ATMA
+    await new Promise(r => setTimeout(r, 500));
+    rxBuffer = "";
+    const lines = monBuf.split(/[\r\n]+/).map(x => x.trim()).filter(Boolean);
+    monBuf = "";
+    let total = 0, withText = 0, bufferFull = false;
+    const seen = new Set();
+    for (const ln of lines) {
+      if (/BUFFER\s*FULL/i.test(ln)) { bufferFull = true; continue; }
+      if (/STOPPED|CAN ERROR|SEARCHING|NO DATA|ATMA|^>/i.test(ln)) continue;
+      const toks = ln.split(/\s+/).filter(Boolean);
+      if (toks.length < 2) continue;
+      const id = toks[0];
+      const data = toks.slice(1).filter(t => /^[0-9A-Fa-f]{2}$/.test(t));
+      if (!data.length) continue;
+      total++;
+      const a = decodeAscii(data.join(""));
+      const printable = (a.match(/[\x20-\x7E]{4,}/g) || []).map(t => t.trim()).filter(Boolean).join(" ");
+      if (printable && !/^[.\s]+$/.test(printable)) {
+        const key = id + "|" + printable;
+        if (!seen.has(key)) { seen.add(key); add("  " + id + ": " + data.join(" ") + "   TEXT: " + printable); withText++; }
+      }
+    }
+    add("Capture done. " + total + " frames seen, " + withText + " carrying text" + (bufferFull ? " (adapter hit BUFFER FULL - bus too busy; capture again and power-cycle right as it starts)." : ".") + " Copy/screenshot and send it.");
+    if (!total) add("Nothing captured - make sure you power-cycle the car during the 20s window, with the pack + bridge in.");
+  } catch (e) {
+    monitoring = false;
+    add("Capture error: " + e.message);
   } finally {
     await configureLbcBus();
     savePairLog();
