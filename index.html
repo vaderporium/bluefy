@@ -53,7 +53,7 @@
 <body>
   <header>
     <h1>Leaf Web BLE Diagnostics</h1>
-    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r29</span>
+    <span id="buildTag" style="font-size:10px;color:var(--muted);opacity:.7;margin-left:auto;align-self:center;">build 2026-12-29 r30</span>
     <span id="topSoc" class="badge">Disconnected</span>
   </header>
 
@@ -116,6 +116,7 @@
           </select>
           <button id="btnReadId" onclick="readBatteryId()" disabled>Read battery ID</button>
           <button id="btnProbe" onclick="probeVcm()" disabled>Probe VCM</button>
+          <button id="btnFindId" onclick="findPairingId()" disabled>Find pairing ID</button>
           <button id="btnScanIds" onclick="scanVcmIds()" disabled>Scan IDs</button>
           <button id="btnScanDids" onclick="scanVcmDids()" disabled>Scan DIDs (22)</button>
           <button id="btnCapture" onclick="captureBus()" disabled>Capture bus</button>
@@ -282,7 +283,7 @@ function switchTab(name, btn) {
 function setConnectedUi(connected, label) {
   document.getElementById("connStatus").textContent = "Status: " + label;
   document.getElementById("topSoc").textContent = connected ? "Connected" : "Disconnected";
-  ["btnReadId","btnProbe","btnScanIds","btnScanDids","btnCapture","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
+  ["btnReadId","btnProbe","btnFindId","btnScanIds","btnScanDids","btnCapture","btnWriteId","btnRunStage2","btnScanDtc","btnClearDtc","btnDisc"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !connected;
   });
@@ -852,6 +853,7 @@ async function scanVcmDids() {
     for (const [name, tx, rx] of ecus) {
       add("== " + name + " ==");
       await sendCmd("ATSH " + tx);
+      await sendCmd("ATFCSH " + tx);
       await sendCmd("ATCRA " + rx);
       await sendCmd("ATCAF0");
       let found = 0, unsupported = 0;
@@ -888,6 +890,69 @@ async function scanVcmDids() {
   }
 }
 
+// Where does a known 8-character pairing ID appear in a reply? Checks plain text and packed hex (4 bytes).
+function matchPairingId(data, target) {
+  const hex = data.map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const at = needle => { for (let i = hex.indexOf(needle); i >= 0; i = hex.indexOf(needle, i + 1)) if (i % 2 === 0) return i / 2; return -1; };
+  let i = at([...target].map(c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("").toUpperCase());
+  if (i >= 0) return "text at byte " + i;
+  if (/^[0-9A-F]{8}$/.test(target)) { i = at(target); if (i >= 0) return "packed hex at byte " + i; }
+  return "";
+}
+
+// Read-only search for the request that returns the 8-character pairing ID on each ECU.
+// The write is 3B 1F, so its read counterpart 21 1F is tried first, then the rest of service 21, then 1A.
+async function findPairingId() {
+  if (!transport) return;
+  const target = document.getElementById("idInput").value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{8}$/.test(target)) { alert("First type the known 8-character battery ID (from LeafSpy ECU Versions) in the ID box, then tap Find pairing ID."); return; }
+  startPairBusy();
+  if (!await claimBus()) { stopPairBusy(); alert("Adapter still busy after 15s - check the connection and try again."); return; }
+  const add = appendPairLog;
+  document.getElementById("pairLog").textContent = "[FIND ID] Looking for " + target + " on the VCM (797) and battery controller (79B). Read-only - can take several minutes, keep the screen on.";
+  savePairLog();
+  const reqs = [[0x21, 0x1F]];
+  for (let g = 0; g <= 0xFF; g++) if (g !== 0x1F) reqs.push([0x21, g]);
+  for (let g = 0x80; g <= 0xFF; g++) reqs.push([0x1A, g]);
+  try {
+    for (const [name, tx, rx] of [["VCM (797)", "797", "79A"], ["Battery controller (79B)", "79B", "7BB"]]) {
+      add("== " + name + " ==");
+      for (const c of ["ATSH " + tx, "ATCRA " + rx, "ATFCSH " + tx, "ATFCSD 30 00 00", "ATFCSM 1", "ATCAF0"]) await sendCmd(c);
+      let hit = "", answered = 0, timeouts = 0;
+      const unsupported = {};
+      for (const [sid, g] of reqs) {
+        if (unsupported[sid] >= 4) continue;
+        const label = _hb(sid) + " " + _hb(g);
+        let r;
+        try { r = await sendCmd(udsReq(_hb(sid) + _hb(g)), 3000); timeouts = 0; }
+        catch (e) { add("  " + label + " -> timeout"); if (++timeouts >= 5) throw new Error("adapter stopped answering"); continue; }
+        const bytes = assembleIsoTp(r, rx);
+        if (bytes[0] === 0x7F) {
+          if (bytes[2] === 0x11) unsupported[sid] = (unsupported[sid] || 0) + 1;
+          if (g === 0x1F && sid === 0x21) add("  21 1F -> rejected 7F " + _hb(bytes[2]));
+          continue;
+        }
+        if (bytes[0] !== sid + 0x40 || bytes[1] !== g) continue;
+        answered++;
+        const data = bytes.slice(2);
+        const where = matchPairingId(data, target);
+        const txt = (decodeAscii(data.map(_hb).join("")).match(/[A-Z0-9]{8,}/g) || []).join(" | ");
+        if (where || txt || (sid === 0x21 && g === 0x1F)) add("  " + label + " -> " + data.map(_hb).join(" ") + (txt ? "   TEXT: " + txt : ""));
+        if (where) { hit = label; add("  *** FOUND " + target + " with " + label + " (" + where + ") ***"); break; }
+      }
+      if (!hit) add("  Not found here. " + answered + " request(s) answered.");
+    }
+    add("Search done. Tap Copy log and send it.");
+  } catch (e) {
+    add("Search stopped: " + e.message);
+  } finally {
+    try { await configureLbcBus(); } catch (_) {}
+    savePairLog();
+    isBusy = false;
+    stopPairBusy();
+  }
+}
+
 async function scanVcmIds() {
   if (!transport) return;
   startPairBusy();
@@ -900,6 +965,7 @@ async function scanVcmIds() {
     for (const [name, tx, rx] of ecus) {
       add("== " + name + " ==");
       await sendCmd("ATSH " + tx);
+      await sendCmd("ATFCSH " + tx);
       await sendCmd("ATCRA " + rx);
       await sendCmd("ATCAF0");
       for (let g = 0x80; g <= 0x8F; g++) {
